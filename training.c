@@ -22,12 +22,12 @@ static void activate(GtkApplication *app, gpointer data){
 	(void)data;
 
 	window = gtk_application_window_new(app);
-	gtk_window_set_title(GTK_WINDOW(window), "GTK Test");
+	gtk_window_set_title(GTK_WINDOW(window), "OCR Program");
 	gtk_window_set_default_size(GTK_WINDOW(window), 500, 300);
 	box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_container_set_border_width(GTK_CONTAINER(box), 20);
-	label = gtk_label_new("GTK test interface");
-	work_button = gtk_button_new_with_label("Work pls");
+	label = gtk_label_new("OCR Program Test");
+	work_button = gtk_button_new_with_label("Try GTK");
 	reset_button = gtk_button_new_with_label("Reset");
 	g_signal_connect(
 			work_button,
