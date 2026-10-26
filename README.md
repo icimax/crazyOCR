@@ -1,3 +1,7 @@
 # crazyOCR
 group work
-test2
+
+Next step:
+"Remove dup title
+Modify button
+"
