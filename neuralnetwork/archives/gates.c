@@ -32,8 +32,22 @@ sample nand_train[] = {
     {1, 1, 0},
 };
 
+sample xor_train[] = {
+    {0, 0, 0},
+    {1, 0, 1},
+    {0, 1, 1},
+    {1, 1, 0}
+};
 
-sample *train = and_train;
+sample xnor_train[] = {
+    {0, 0, 1},
+    {1, 0, 0},
+    {0, 1, 0},
+    {1, 1, 1}
+};
+
+
+sample *train = xor_train;
 size_t train_count = 4;
 
 // Calcul du cout
@@ -73,6 +87,7 @@ void gcost(float w1, float w2, float b,
     *dw2 /= n;
     *db /= n;
 }
+
 // permet d'initialiser w1 w2 b avec des valeurs randoms
 float rand_float(void)
 {
