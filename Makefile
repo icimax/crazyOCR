@@ -1,8 +1,22 @@
 CC = gcc
-FLAGS = `pkg-config --cflags --libs gtk+-3.0`
+PKG_CONFIG ?= pkg-config
+CFLAGS ?= -O0 -g
+CFLAGS += -std=c11 -Wall -Wextra
+OBJ = main.o gui.o
 
-all : 
-	${CC} -O3 -Wall -std=c11 training.c -o test_gtk	$(FLAGS)
+GTK_CFLAGS = $(eval GTK_CFLAGS := $(shell $(PKG_CONFIG) \
+	--cflags gtk+-3.0))$(GTK_CFLAGS)
+GTK_LIBS = $(eval GTK_LIBS := $(shell $(PKG_CONFIG) \
+	--libs gtk+-3.0))$(GTK_LIBS)
 
-clean : 
-	rm test_gtk
+.PHONY: all clean
+all: ocr-gui
+
+ocr-gui: $(OBJ)
+	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(GTK_LIBS) $(LDLIBS)
+
+%.o: %.c gui.h
+	$(CC) $(CPPFLAGS) $(GTK_CFLAGS) $(CFLAGS) -c $< -o $@
+
+clean:
+	$(RM) $(OBJ) ocr-gui
