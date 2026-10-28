@@ -8,6 +8,8 @@ struct OcrGui{
 	GtkWidget *summary;
 	GtkWidget *checks;
 	GtkWidget *save;
+	GtkWidget *rotation_row;
+	GtkWidget *rotation_angle;
 	GdkPixbuf *original;
 	GdkPixbuf *image;
 	OcrRequest request;
@@ -223,6 +225,32 @@ static void request_action(GtkWidget *widget, gpointer data){
 	gui->request(gui, action, gui->image, gui->user_data);
 }
 
+// PLACEHOLDER!!! REPLACE THIS
+static void rotate_image_placeholder(GdkPixbuf *image, double degrees){
+	(void)image;
+	(void)degrees;
+}
+// END OF PLACEHOLDER
+
+static void rotation_requested(GtkWidget *widget, gpointer data){
+	// Retrieve rotation angle input 
+	OcrGui *gui = data;
+	double degrees;
+	(void)widget;
+
+	if (gui->busy)
+		return;
+	if (!gui->image){
+		ocr_gui_set_status(gui, "Load an image first");
+		return;
+	}
+	gtk_spin_button_update(GTK_SPIN_BUTTON(gui->rotation_angle));
+	degrees = gtk_spin_button_get_value(
+			GTK_SPIN_BUTTON(gui->rotation_angle));
+	rotate_image_placeholder(gui->image, degrees);
+	ocr_gui_set_status(gui, "Rotation is not implemented yet");
+}
+
 static GtkWidget *button(GtkWidget *box, const char *text,
 		GCallback callback, OcrGui *gui){
 	// Create button
@@ -308,10 +336,62 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_container_add(GTK_CONTAINER(gui->window), root);
 	
-	title = label("OCR Word Search Solver");
+	/*title = label("OCR Word Search Solver");
 	gtk_widget_set_name(title, "title");
 	
 	gtk_box_pack_start(GTK_BOX(root), title, FALSE, FALSE, 0);
+	*/
+
+	GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+	GtkWidget *logo = gtk_label_new(NULL);
+
+	gtk_label_set_markup(GTK_LABEL(logo),
+			"<span foreground=\"#FFFF00\" "
+			"font_family=\"monospace\" size=\"800\" weight=\"bold\">"
+			"                       ##########                       \n"
+			"                 ######################                 \n"
+			"             ##############################             \n"
+			"          ####################################          \n"
+			"        ########################################        \n"
+			"      ############################################      \n"
+			"     ##############################################     \n"
+			"    ################################################    \n"
+			"   ###################*+;:  :;+*#####################   \n"
+			"  #################*:            :*##################  \n"
+			" ################*:                :*################# \n"
+			" ################;                  ;################# \n"
+			"################+                    +#################\n"
+			"################:                    :#################\n"
+			"################                      #################\n"
+			"################                      #################\n"
+			"################:                    :#################\n"
+			"################+                    +#################\n"
+			" ################;                  ;################# \n"
+			" #################;                ;################## \n"
+			"  ##################*;          ;*###################  \n"
+			"   ####################*+;::;+*#####################   \n"
+			"    ################################################    \n"
+			"     ##############################################     \n"
+			"      ****####################################****      \n"
+			"        ******############################******        \n"
+			"          ********####################********          \n"
+			"             **********##########**********             \n"
+			"                 **********************                 \n"
+			"                       **********                       "
+			"</span>");
+
+	gtk_label_set_line_wrap(GTK_LABEL(logo), FALSE);
+	gtk_label_set_justify(GTK_LABEL(logo), GTK_JUSTIFY_CENTER);
+	gtk_widget_set_valign(logo, GTK_ALIGN_CENTER);
+
+
+	title = label("OCR Word Search Solver");
+
+	gtk_widget_set_name(header, "title");
+	gtk_box_pack_start(GTK_BOX(header), logo, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(header), title, TRUE, TRUE, 0);
+	gtk_box_pack_start(GTK_BOX(root), header, FALSE, FALSE, 0);
+
 	gui->menu = gtk_menu_bar_new();
 	gtk_box_pack_start(GTK_BOX(root), gui->menu, FALSE, FALSE, 0);
 	menu = submenu(gui->menu, "File");
@@ -348,6 +428,18 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 			"[ ] OCR completed");
 	
 	gtk_box_pack_start(GTK_BOX(panel), gui->checks, FALSE, FALSE, 0);
+	gui->rotation_row = row(panel);
+	gtk_box_pack_start(GTK_BOX(gui->rotation_row),
+			label("Angle (deg):"), FALSE, FALSE, 0);
+	gui->rotation_angle = gtk_spin_button_new_with_range(-360, 360, 0.5);
+	gtk_spin_button_set_digits(GTK_SPIN_BUTTON(gui->rotation_angle), 1);
+	gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(gui->rotation_angle), TRUE);
+	gtk_spin_button_set_update_policy(
+	GTK_SPIN_BUTTON(gui->rotation_angle), GTK_UPDATE_IF_VALID);
+	gtk_entry_set_width_chars(GTK_ENTRY(gui->rotation_angle), 6);
+	gtk_box_pack_start(GTK_BOX(gui->rotation_row), gui->rotation_angle,
+			FALSE, FALSE, 0);
+	button(gui->rotation_row, "Rotate", G_CALLBACK(rotation_requested), gui);
 	footer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_widget_set_name(footer, "footer");
 	gtk_box_pack_start(GTK_BOX(root), footer, FALSE, FALSE, 0);
@@ -356,7 +448,7 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	gtk_label_set_line_wrap(GTK_LABEL(gui->status), TRUE);
 	gtk_box_pack_start(GTK_BOX(footer), gui->status, FALSE, FALSE, 0);
 	line = row(footer);
-	gui->save = button(line, "[ Save ]", G_CALLBACK(save_image), gui);
+	gui->save = button(line, "Save", G_CALLBACK(save_image), gui);
 	
 	g_signal_connect(gui->canvas, "draw", G_CALLBACK(draw), gui);
 	g_signal_connect(gui->window, "delete-event", G_CALLBACK(closing), gui);
