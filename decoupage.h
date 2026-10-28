@@ -1,5 +1,7 @@
 #ifndef DECOUPAGE_H
 #define DECOUPAGE_H
+ 
+#include <SDL2/SDL.h>
 struct box
 {
     int x;
