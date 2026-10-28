@@ -1,3 +1,9 @@
+#ifndef NEURAL_H
+#define NEURAL_H
+
+#include <stdio.h>
+#include <time.h>
+
 struct neuron {
     int num;
     float *w;   // board of weights
@@ -29,6 +35,7 @@ void network_training(struct network *net, float *inputs, float *expected, float
 void save_weights(struct network *net, const char *filename);
 int network_predict(struct network *net, const float *inputs, float *out_raw_value);
 struct network* load_weights(const char *filename, int i_Size);
-void print_progress_bar(int current, int total);
+void print_progress(int current, int total, time_t start_time);
 int main(void); 
 
+#endif

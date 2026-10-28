@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include "neural.h"
+#include <time.h>
 
 float sigmoidf(float x)
 {
@@ -163,11 +164,14 @@ struct network* load_weights(const char *filename, int i_Size)
     return net;
 }
 
-void print_progress_bar(int current, int total) {
+void print_progress(int current, int total, time_t start_time) {
     int bar_width = 40;
     int filled = (current * bar_width) / total;
 
-    printf("\rTraining : [");
+    time_t current_time = time(NULL);
+    int elapsed = (int)difftime(current_time, start_time);
+
+    printf("\rtraining : [");
     for (int i = 0; i < bar_width; i++) {
         if (i < filled) {
             printf("#");
@@ -175,6 +179,6 @@ void print_progress_bar(int current, int total) {
             printf(" ");
         }
     }
-    printf("] %3d%% (%d/%d)", (current * 100) / total, current, total);
+    printf("]  %3ds", elapsed);
     fflush(stdout);
 }

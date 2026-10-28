@@ -88,6 +88,7 @@ int main(void)
     int epochs = 10000000;
 
     printf("\n");
+    time_t start_time = time(NULL);
     int update_interval = epochs / 100;
     for (int epoch = 0; epoch < epochs; epoch++) {
         size_t idx = rand() % train_count;
@@ -97,10 +98,9 @@ int main(void)
 
         network_training(net, inputs, &expected, learning_rate);
         if (epoch % update_interval == 0) {
-            print_progress_bar(epoch, epochs);
+            print_progress(epoch, epochs, start_time);        
         }
     }
-    print_progress_bar(epochs, epochs);
     printf("\nDone !\n\n");
 
     save_weights(net, "weight.txt");
