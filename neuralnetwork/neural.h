@@ -1,0 +1,34 @@
+struct neuron {
+    int num;
+    float *w;   // board of weights
+    float b;    // biais
+    float *dw;  // board of gradients of weights
+    float db;   // Gradient of biais
+    float delta; // delta error
+};
+
+struct layer {
+    int size; // number of neuron per layer
+    struct neuron *neurons; 
+    float *outputs; // board output of neuron
+};
+
+struct network {
+    int size;     // number of layers
+    struct layer *layers; // board of layers
+};
+
+float sigmoidf(float x);
+float rand_float(void);
+int predict(float y);
+void layer_forward(struct layer *l, const float *inputs);
+float* network_forward(struct network *net, const float *inputs);
+void backward_propagation(struct network *net, float *expected);
+struct network* create_network(int *height, int l_Size, int i_Size);
+void network_training(struct network *net, float *inputs, float *expected, float learning_rate);
+void save_weights(struct network *net, const char *filename);
+int network_predict(struct network *net, const float *inputs, float *out_raw_value);
+struct network* load_weights(const char *filename, int i_Size);
+void print_progress_bar(int current, int total);
+int main(void); 
+
