@@ -26,8 +26,10 @@ struct network {
 
 float sigmoidf(float x);
 float rand_float(void);
-int predict(float y);
-void layer_forward(struct layer *l, const float *inputs);
+float relu(float x);
+float relu_derivative(float x);
+int argmax(float *array, int size);
+void layer_forward(struct layer *l, const float *inputs, int is_output_layer);
 float* network_forward(struct network *net, const float *inputs);
 void backward_propagation(struct network *net, float *expected);
 struct network* create_network(int *height, int l_Size, int i_Size);
@@ -36,6 +38,8 @@ void save_weights(struct network *net, const char *filename);
 int network_predict(struct network *net, const float *inputs, float *out_raw_value);
 struct network* load_weights(const char *filename, int i_Size);
 void print_progress(int current, int total, time_t start_time);
+float *load_image_as_inputs(const char *filepath);
+
 int main(void); 
 
 #endif
