@@ -53,3 +53,11 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# MacOS
+*.DS_Store
+
+# dataset
+./neuralnetwork/data/dataset_bruite/
+./neuralnetwork/data/dataset_clean/
+./neuralnetwork/data/dataset_variation/
