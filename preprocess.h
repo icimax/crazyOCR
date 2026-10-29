@@ -1,5 +1,5 @@
-#ifndef DECOUPAGE_H
-#define DECOUPAGE_H
+#ifndef PREPROCESS_H
+#define PREPROCESS_H
 
 #include <SDL2/SDL.h>
 

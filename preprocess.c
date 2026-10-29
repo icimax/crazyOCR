@@ -1,4 +1,4 @@
-#include "decoupage.h"
+#include "preprocess.h"
 #include <math.h>
 #include <err.h>
 
@@ -6,10 +6,17 @@ double M_PI_ = 3.14159265358979323846;
 
 SDL_Surface *load_image(const char *path)
 {
-    SDL_Surface *surf =  SDL_LoadBMP(path);
+    SDL_Surface *tmp = SDL_LoadBMP(path);
+    if (tmp == NULL)
+    {
+        errx(1, "%s", SDL_GetError());
+    }
+    SDL_Surface *surf = SDL_ConvertSurfaceFormat(
+        tmp, SDL_PIXELFORMAT_ARGB8888, 0);
+    SDL_FreeSurface(tmp);
     if (surf == NULL)
     {
-        errx(1,"%s",SDL_GetError());
+        errx(1, "%s", SDL_GetError());
     }
     return surf;
 }
