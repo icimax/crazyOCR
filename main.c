@@ -1,23 +1,38 @@
-#include "gui.h"
+#include "backend.h"
 
-static void activate(GtkApplication *app, gpointer user_data)
-{
+static void activate(GtkApplication *app, gpointer user_data){
     GtkWindow *window = gtk_application_get_active_window(app);
-    (void)user_data;
-    if (window)
+
+    if (window){
         gtk_window_present(window);
-    else
-        ocr_gui_present(ocr_gui_new(app, NULL, NULL));
+    }
+    else{
+        OcrGui *gui = ocr_gui_new(
+            app, ocr_backend_request, user_data);
+
+        ocr_gui_present(gui);
+    }
 }
 
-int main(int argc, char **argv)
-{
-    GtkApplication *app;
-    int result;
+int main(int argc, char **argv){
+    if (SDL_Init(0) != 0){
+        g_printerr("SDL initialization failed: %s\n", SDL_GetError());
+        return 1;
+    }
 
-    app = gtk_application_new("org.epita.ocrgui", (GApplicationFlags)0);
-    g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
-    result = g_application_run(G_APPLICATION(app), argc, argv);
+    GtkApplication *app = gtk_application_new(
+        "org.epita.ocrgui", (GApplicationFlags)0);
+
+    OcrBackend backend = {app, NULL, NULL};
+
+    g_signal_connect(
+        app, "activate", G_CALLBACK(activate), &backend);
+
+    int result = g_application_run(
+        G_APPLICATION(app), argc, argv);
+
     g_object_unref(app);
+    SDL_Quit();
+
     return result;
 }
