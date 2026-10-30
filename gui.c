@@ -1,4 +1,5 @@
 #include "gui.h"
+#include "preprocess.h"
 
 struct OcrGui{
 	GtkWidget *window;
@@ -225,30 +226,124 @@ static void request_action(GtkWidget *widget, gpointer data){
 	gui->request(gui, action, gui->image, gui->user_data);
 }
 
-// PLACEHOLDER!!! REPLACE THIS
-static void rotate_image_placeholder(GdkPixbuf *image, double degrees){
-	(void)image;
-	(void)degrees;
+
+//CONVERT FROM GTK PIXBUF TO SDL SURFACE
+static SDL_Surface *pixbuf_to_surface(GdkPixbuf *image){
+	int width = gdk_pixbuf_get_width(image);
+	int height = gdk_pixbuf_get_height(image);
+	int channels = gdk_pixbuf_get_n_channels(image);
+	int stride = gdk_pixbuf_get_rowstride(image);
+	const guchar *pixels = gdk_pixbuf_read_pixels(image);
+
+	SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormat(
+			0, width, height, 32, SDL_PIXELFORMAT_ARGB8888);
+
+	if (!surface)
+		return NULL;
+
+	for (int y = 0; y < height; y++) {
+		const guchar *row = pixels + (gsize)y * stride;
+
+		for (int x = 0; x < width; x++) {
+			const guchar *pixel = row + x * channels;
+			unsigned int alpha = 255;
+
+			if (channels == 4)
+				alpha = pixel[3];
+
+			Uint8 r = (pixel[0] * alpha + 255 * (255 - alpha)) / 255;
+			Uint8 g = (pixel[1] * alpha + 255 * (255 - alpha)) / 255;
+			Uint8 b = (pixel[2] * alpha + 255 * (255 - alpha)) / 255;
+
+			Uint32 color = SDL_MapRGB(surface->format, r, g, b);
+			set_pixel(surface, x, y, color);
+		}
+	}
+
+	return surface;
 }
-// END OF PLACEHOLDER
+
+//CONVERT FROM SDL SURFACE TO GTK PIXBUF
+static GdkPixbuf *surface_to_pixbuf(SDL_Surface *surface){
+	GdkPixbuf *image = gdk_pixbuf_new(
+			GDK_COLORSPACE_RGB, FALSE, 8, surface->w, surface->h);
+	if (!image)
+		return NULL;
+
+	int stride = gdk_pixbuf_get_rowstride(image);
+	guchar *pixels = gdk_pixbuf_get_pixels(image);
+
+	for (int y = 0; y < surface->h; y++){
+		guchar *row = pixels + (gsize)y * stride;
+
+		for (int x = 0; x < surface->w; x++) {
+			Uint8 r, g, b;
+			SDL_GetRGB(get_pixel(surface, x, y),
+					surface->format, &r, &g, &b);
+			row[3 * x] = r;
+			row[3 * x + 1] = g;
+			row[3 * x + 2] = b;
+		}
+	}
+	return image;
+}
+
 
 static void rotation_requested(GtkWidget *widget, gpointer data){
-	// Retrieve rotation angle input 
+	//rotate image
 	OcrGui *gui = data;
-	double degrees;
 	(void)widget;
 
 	if (gui->busy)
 		return;
+
 	if (!gui->image){
 		ocr_gui_set_status(gui, "Load an image first");
 		return;
 	}
+
 	gtk_spin_button_update(GTK_SPIN_BUTTON(gui->rotation_angle));
-	degrees = gtk_spin_button_get_value(
+
+	double degrees = gtk_spin_button_get_value(
 			GTK_SPIN_BUTTON(gui->rotation_angle));
-	rotate_image_placeholder(gui->image, degrees);
-	ocr_gui_set_status(gui, "Rotation is not implemented yet");
+
+	if (degrees == 0.0 || degrees == 360.0 || degrees == -360.0) {
+		ocr_gui_set_status(gui, "No rotation needed");
+		return;
+	}
+
+	SDL_Surface *source = pixbuf_to_surface(gui->image);
+
+	if (!source){
+		ocr_gui_set_status(gui, "Cannot allocate rotation input");
+		return;
+	}
+
+	grayscale(source);
+	SDL_Surface *rotated = rotate(source, degrees, 255);
+
+	SDL_FreeSurface(source);
+
+	if (!rotated){
+		ocr_gui_set_status(gui, "Image rotation failed");
+		return;
+	}
+
+	GdkPixbuf *result = surface_to_pixbuf(rotated);
+	SDL_FreeSurface(rotated);
+
+	if (!result){
+		ocr_gui_set_status(gui, "Cannot allocate rotated preview");
+		return;
+	}
+
+	ocr_gui_set_image(gui, result);
+	g_object_unref(result);
+
+	char *message = g_strdup_printf(
+			"Image rotated by %.1f degrees", degrees);
+	ocr_gui_set_status(gui, message);
+	g_free(message);
 }
 
 static GtkWidget *button(GtkWidget *box, const char *text,
