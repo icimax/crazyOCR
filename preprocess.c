@@ -4,7 +4,7 @@
 
 double M_PI_ = 3.14159265358979323846;
 
-SDL_Surface *load_image(const char *path)
+SDL_Surface *load_sdl_image(const char *path)
 {
     SDL_Surface *tmp = SDL_LoadBMP(path);
     if (tmp == NULL)
@@ -21,7 +21,7 @@ SDL_Surface *load_image(const char *path)
     return surf;
 }
 
-void save_image(SDL_Surface *image, const char *path)
+void save_sdl_image(SDL_Surface *image, const char *path)
 {
     if (SDL_SaveBMP(image, path)!= 0)
     {

@@ -153,12 +153,14 @@ int *label_components(SDL_Surface *surface, int *count)
 
 int find_grid(SDL_Surface *surface, struct box *out, int* labels, int count)
 {
+    if (!surface || !out || !labels || count <= 0)
+	    return -1;
+
     int w = surface->w;
     int h = surface->h;
     int *best_box = malloc((size_t)count * 4 * sizeof(int));
     if (best_box == NULL)
     {
-        free(labels);
         return -1;
     }
     for (int i =0;i<count;i++)
@@ -220,12 +222,14 @@ int find_grid(SDL_Surface *surface, struct box *out, int* labels, int count)
 
 int find_word_list(SDL_Surface *surface, const struct box *grid,struct box *out, int*labels, int count)
 {
+    if (!surface || !out || !labels || count <=0)
+	    return -1;
+
     int h= surface->h;
     int w = surface->w;
     int *bestbox = malloc((size_t)count * 4 * sizeof(int));
     if (bestbox == NULL)
     {
-        free(labels);
         return -1;
     }
     for (int i = 0; i < count; i++)
@@ -370,20 +374,23 @@ int find_cells(SDL_Surface *grid_surface, struct grid_cells *out)
     int *bestbox = malloc((size_t)count * 4 * sizeof(int));
     if (bestbox == NULL)
     {
-        return -1;
+        free(labels);
+	return -1;
     }
     int *tmp = malloc((size_t)count * 2 * sizeof(int));
     if (tmp == NULL)
     {
         free(bestbox);
-        return -1;
+        free(labels);
+	return -1;
     }
     int *rp = calloc((size_t)h, sizeof(int));
     if (rp == NULL)
     {
         free(tmp);
         free(bestbox);
-        return -1;
+        free(labels);
+	return -1;
     }
     int *cp = calloc((size_t)w, sizeof(int));
     if (cp == NULL)
@@ -391,7 +398,8 @@ int find_cells(SDL_Surface *grid_surface, struct grid_cells *out)
         free(rp);
         free(tmp);
         free(bestbox);
-        return -1;
+        free(labels);
+	return -1;
     }
  
     for (int i = 0; i < count; i++)
@@ -783,7 +791,9 @@ SDL_Surface *extract_letter(SDL_Surface *surface, const struct box *b, int size)
     } 
     int content_w = tight->w;
     int content_h = tight->h;
-    int max_dim = content_w > content_h ? content_w : content_h;
+    int max_dim = content_h;
+    if (content_w > content_h)
+	    max_dim = content_w;
 
     int padding = (int)(max_dim * 0.15 + 0.5);
     int square_size = max_dim + 2 * padding;
@@ -893,9 +903,9 @@ int save_letter(SDL_Surface *s, const struct box *b, int size,
     {
         return -1;
     }
-    save_image(letter, path);
+    int status = SDL_SaveBMP(letter, path);
     SDL_FreeSurface(letter);
-    return 0;
+    return status;
 }
 
 int save_letters(const char *dir, SDL_Surface *grid_surface,
