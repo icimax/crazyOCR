@@ -25,7 +25,7 @@ int main(void)
     float raw_output = 0.0f;
     int prediction = network_predict(net, test_input, &raw_output);
 
-    printf("Entrées: [1.0, 0.0] | Valeur brute: %.4f | Prédiction: %d\n", raw_output, prediction);
+    printf("Inputs: [1.0, 0.0] | Value: %.4f | Prediction: %d\n", raw_output, prediction);
 
     return 0;
 }
