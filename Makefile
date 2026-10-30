@@ -15,7 +15,7 @@ OBJS = main.o gui.o preprocess.o decoupage.o solver.o backend.o pipeline.o
 
 .PHONY: all clean
 
-all: $(TARGET)
+all: $(TARGET) solver
 
 $(TARGET): $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) \
@@ -24,6 +24,8 @@ $(TARGET): $(OBJS)
 main.o: main.c gui.h pipeline.h backend.h decoupage.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
+solver:
+	$(CC) -Wall -Wextra solver_proof/solver.c -o solver
 gui.o: gui.c gui.h preprocess.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
@@ -43,4 +45,4 @@ pipeline.o: pipeline.c pipeline.h preprocess.h decoupage.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_CFLAGS) $(SDL_CFLAGS) -c $< -o $@
 
 clean:
-	$(RM) $(OBJS) $(TARGET)
+	$(RM) $(OBJS) $(TARGET) solver
