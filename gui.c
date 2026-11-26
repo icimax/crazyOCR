@@ -33,6 +33,28 @@ static const char css[] =
 "#processing { border-left: 2px solid #9acbd0; padding: 28px; }"
 "#footer { border-top: 2px solid #9acbd0; border-bottom: 0; }";
 
+static void load_background_css(OcrGui *gui){
+	// Load Background from assets folder
+	GtkCssProvider *provider = gtk_css_provider_new();
+	GError *error = NULL;
+
+	gtk_css_provider_load_from_path(
+			provider, "assets/background.css", &error);
+
+	if (error){
+		g_warning("Cannot load background CSS: %s", error->message);
+		g_clear_error(&error);
+	}
+	else{
+		gtk_style_context_add_provider_for_screen(
+				gtk_widget_get_screen(gui->window),
+				GTK_STYLE_PROVIDER(provider),
+				GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+	}
+
+	g_object_unref(provider);
+}
+
 static GtkWidget *label(const char *text){
 	// Create a text label
 	GtkWidget *widget = gtk_label_new(text);
@@ -55,13 +77,13 @@ void ocr_gui_set_progress(OcrGui *gui, guint columns, guint rows,
 			columns, rows, words);
 	gtk_label_set_text(GTK_LABEL(gui->summary), text);
 	g_free(text);
-	
+
 	text = g_strdup_printf("[%c] Grid detected\n[%c] Words detected\n"
 			"[%c] OCR completed",
 			grid_found ? 'x' : ' ',
 			words_found ? 'x' : ' ',
 			recognized ? 'x' : ' ');
-	
+
 	gtk_label_set_text(GTK_LABEL(gui->checks), text);
 	g_free(text);
 }
@@ -119,7 +141,9 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, gpointer data){
 
 		pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
 		pango_layout_get_pixel_size(layout, &tw, &th);
-		cairo_set_source_rgb(cr, 0.53, 0.77, 0.84);
+		cairo_set_source_rgb(cr, 224.0 / 255.0,
+                         224.0 / 255.0,
+                         224.0 / 255.0);
 		cairo_move_to(cr, (width - tw) / 2, (height - th) / 2);
 		pango_cairo_show_layout(cr, layout);
 		g_object_unref(layout);
@@ -133,7 +157,7 @@ static void load_image(GtkWidget *widget, gpointer data){
 	GtkWidget *dialog;
 	GtkFileFilter *filter = gtk_file_filter_new();
 	(void)widget;
-	
+
 	dialog = gtk_file_chooser_dialog_new("Load puzzle image",
 			GTK_WINDOW(gui->window), GTK_FILE_CHOOSER_ACTION_OPEN,
 			"Cancel", GTK_RESPONSE_CANCEL, "Open", GTK_RESPONSE_ACCEPT,
@@ -142,12 +166,12 @@ static void load_image(GtkWidget *widget, gpointer data){
 	gtk_file_filter_set_name(filter, "Supported images");
 	gtk_file_filter_add_pixbuf_formats(filter);
 	gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), filter);
-	
+
 	if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT){
 		char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
 		GError *error = NULL;
 		GdkPixbuf *image = gdk_pixbuf_new_from_file(path, &error);
-		
+
 		if (image){
 			GdkPixbuf *oriented = gdk_pixbuf_apply_embedded_orientation(image);
 			g_object_unref(image);
@@ -391,7 +415,7 @@ static gboolean closing(GtkWidget *widget, GdkEvent *event, gpointer data){
 }
 
 static gboolean key_pressed(GtkWidget *widget, GdkEventKey *event,
-                            gpointer data){
+		gpointer data){
 	// Key pressed event (handles ESCAPE rn)
 	(void)data;
 	if (event->keyval != GDK_KEY_Escape)
@@ -415,27 +439,40 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	OcrGui *gui = g_new0(OcrGui, 1);
 	GtkWidget *root, *title, *line, *menu, *body, *panel, *footer;
 	GtkCssProvider *provider = gtk_css_provider_new();
-	
+
 	gui->request = request;
 	gui->user_data = user_data;
 	gui->window = gtk_application_window_new(app);
 
+	gtk_widget_set_name(gui->window, "ocr-window");
 	gtk_window_set_title(GTK_WINDOW(gui->window), "OCR Word Search Solver");
 	gtk_window_set_default_size(GTK_WINDOW(gui->window), 800, 700);
-	
+
 	gtk_css_provider_load_from_data(provider, css, -1, NULL);
+
 	gtk_style_context_add_provider_for_screen(
-			gtk_widget_get_screen(gui->window), GTK_STYLE_PROVIDER(provider),
+			gtk_widget_get_screen(gui->window),
+			GTK_STYLE_PROVIDER(provider),
 			GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+
 	g_object_unref(provider);
+
+	load_background_css(gui);
+
 	root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_widget_set_name(root, "ocr-root");
 	gtk_container_add(GTK_CONTAINER(gui->window), root);
 	
+	GtkWidget *banner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+
+	gtk_widget_set_name(banner, "artwork-banner");
+	gtk_box_pack_start(GTK_BOX(root), banner, FALSE, FALSE, 0);
+
 	/*title = label("OCR Word Search Solver");
-	gtk_widget_set_name(title, "title");
-	
-	gtk_box_pack_start(GTK_BOX(root), title, FALSE, FALSE, 0);
-	*/
+	  gtk_widget_set_name(title, "title");
+
+	  gtk_box_pack_start(GTK_BOX(root), title, FALSE, FALSE, 0);
+	 */
 
 	GtkWidget *header = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
 	GtkWidget *logo = gtk_label_new(NULL);
@@ -482,15 +519,20 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 
 	title = label("OCR Word Search Solver");
 
+	gtk_widget_set_name(title, "application-title");
+	gtk_widget_set_halign(title, GTK_ALIGN_START);
+	gtk_widget_set_valign(title, GTK_ALIGN_CENTER);
+
 	gtk_widget_set_name(header, "title");
 	gtk_box_pack_start(GTK_BOX(header), logo, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(header), title, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(root), header, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(banner), header, FALSE, FALSE, 0);
 
 	gui->menu = gtk_menu_bar_new();
-	gtk_box_pack_start(GTK_BOX(root), gui->menu, FALSE, FALSE, 0);
+	gtk_widget_set_name(gui->menu, "artwork-menu");
+	gtk_box_pack_start(GTK_BOX(banner), gui->menu, FALSE, FALSE, 0);
 	menu = submenu(gui->menu, "File");
-	
+
 	menu_item(menu, "Load image", G_CALLBACK(load_image), gui, 0);
 	menu_item(menu, "Reset", G_CALLBACK(reset_image), gui, 0);
 	menu_item(menu, "Save image", G_CALLBACK(save_image), gui, 0);
@@ -503,10 +545,14 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	menu_item(menu, "Run OCR", G_CALLBACK(request_action),
 			gui, OCR_RECOGNIZE);
 	menu_item(menu, "Run solver", G_CALLBACK(request_action), gui, OCR_SOLVE);
-	
+
 	body = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+	gtk_widget_set_name(body, "ocr-body");
+
 	gtk_box_pack_start(GTK_BOX(root), body, TRUE, TRUE, 0);
 	gui->canvas = gtk_drawing_area_new();
+
+	gtk_widget_set_name(gui->canvas, "ocr-canvas");
 
 	gtk_widget_set_size_request(gui->canvas, 280, 260);
 	gtk_paned_pack1(GTK_PANED(body), gui->canvas, TRUE, FALSE);
@@ -515,13 +561,13 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	gtk_widget_set_name(panel, "processing");
 	gtk_paned_pack2(GTK_PANED(body), panel, FALSE, FALSE);
 	gtk_box_pack_start(GTK_BOX(panel), label("Processing"), FALSE, FALSE, 0);
-	
+
 	gui->summary = label("Grid: - x -\nWords: -");
 	gtk_box_pack_start(GTK_BOX(panel), gui->summary, FALSE, FALSE, 0);
-	
+
 	gui->checks = label("[ ] Grid detected\n[ ] Words detected\n"
 			"[ ] OCR completed");
-	
+
 	gtk_box_pack_start(GTK_BOX(panel), gui->checks, FALSE, FALSE, 0);
 	gui->rotation_row = row(panel);
 	gtk_box_pack_start(GTK_BOX(gui->rotation_row),
@@ -530,7 +576,7 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	gtk_spin_button_set_digits(GTK_SPIN_BUTTON(gui->rotation_angle), 1);
 	gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(gui->rotation_angle), TRUE);
 	gtk_spin_button_set_update_policy(
-	GTK_SPIN_BUTTON(gui->rotation_angle), GTK_UPDATE_IF_VALID);
+			GTK_SPIN_BUTTON(gui->rotation_angle), GTK_UPDATE_IF_VALID);
 	gtk_entry_set_width_chars(GTK_ENTRY(gui->rotation_angle), 6);
 	gtk_box_pack_start(GTK_BOX(gui->rotation_row), gui->rotation_angle,
 			FALSE, FALSE, 0);
@@ -539,18 +585,18 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	gtk_widget_set_name(footer, "footer");
 	gtk_box_pack_start(GTK_BOX(root), footer, FALSE, FALSE, 0);
 	gui->status = label("Status: Ready - load an image");
-	
+
 	gtk_label_set_line_wrap(GTK_LABEL(gui->status), TRUE);
 	gtk_box_pack_start(GTK_BOX(footer), gui->status, FALSE, FALSE, 0);
 	line = row(footer);
 	gui->save = button(line, "Save", G_CALLBACK(save_image), gui);
-	
+
 	g_signal_connect(gui->canvas, "draw", G_CALLBACK(draw), gui);
 	g_signal_connect(gui->window, "delete-event", G_CALLBACK(closing), gui);
 	g_signal_connect(gui->window, "key-press-event", 
 			G_CALLBACK(key_pressed), gui);
 	g_signal_connect(gui->window, "destroy", G_CALLBACK(destroy), gui);
-	
+
 	return gui;
 }
 
