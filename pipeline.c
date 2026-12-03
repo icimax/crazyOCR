@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <glib/gstdio.h>
+#include "deskew.h"
 
 static gboolean fail(GError **error, const char *message)
 {
@@ -13,6 +14,10 @@ static gboolean fail(GError **error, const char *message)
 
 static SDL_Surface *to_surface(GdkPixbuf *image, GError **error)
 {
+	if (!GDK_IS_PIXBUF(image)){
+		fail(error, "A valid image is required.");
+		return NULL;
+	}
 	int width = gdk_pixbuf_get_width(image);
 	int height = gdk_pixbuf_get_height(image);
 	if ((guint64)width * height > 16000000) {
@@ -44,18 +49,70 @@ static SDL_Surface *to_surface(GdkPixbuf *image, GError **error)
 	return surface;
 }
 
+/* Convert a grayscale surface into an independently owned RGB preview. */
+static GdkPixbuf *surface_preview(SDL_Surface *surface){
+    if (!surface)
+        return NULL;
+
+    GdkPixbuf *image = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8,
+            surface->w, surface->h);
+
+    if (!image)
+        return NULL;
+
+    int stride = gdk_pixbuf_get_rowstride(image);
+    guchar *pixels = gdk_pixbuf_get_pixels(image);
+    for (int y = 0; y < surface->h; y++) {
+        guchar *row = pixels + (gsize)y * stride;
+        for (int x = 0; x < surface->w; x++) {
+            Uint8 value = get_gray(surface, x, y);
+            row[3 * x] = value;
+            row[3 * x + 1] = value;
+            row[3 * x + 2] = value;
+        }
+    }
+    return image;
+}
+
+/** Deskew independently of segmentation; preserve input on every failure. */
+GdkPixbuf *ocr_pipeline_rotate(GdkPixbuf *image, double *correction,
+        GError **error){
+    SDL_Surface *source = to_surface(image, error);
+    if (!source)
+        return NULL;
+
+    SDL_Surface *straight = deskew_apply(source, correction);
+    SDL_FreeSurface(source);
+    if (!straight){
+        fail(error, SDL_GetError());
+        return NULL;
+    }
+
+    GdkPixbuf *preview = surface_preview(straight);
+    SDL_FreeSurface(straight);
+    if (!preview)
+        fail(error, "Cannot allocate rotated preview.");
+    return preview;
+}
+
 gboolean ocr_pipeline_build(GdkPixbuf *image, OcrPipeline *out,
 		GError **error)
 {
-	out->binary = to_surface(image, error);
-	if (!out->binary)
+	SDL_Surface *source = to_surface(image, error);
+	if (!source)
 		return FALSE;
-	grayscale(out->binary);
+
+	double correction;
+	out->binary = deskew_apply(source, &correction);
+	SDL_FreeSurface(source);
+
+	if (!out->binary)
+		return fail(error, SDL_GetError());
+
 	unsigned long histogram[256];
 	compute_histogram(out->binary, histogram);
 	int threshold = otsu_method(out->binary, histogram);
 	black_or_white(out->binary, threshold);
-
 	int count = 0;
 	int *labels = label_components(out->binary, &count);
 	if (!labels || count == 0) {
@@ -86,27 +143,10 @@ gboolean ocr_pipeline_build(GdkPixbuf *image, OcrPipeline *out,
 	return TRUE;
 }
 
+/* Return an owned preview of the current pipeline image. */
 GdkPixbuf *ocr_pipeline_preview(const OcrPipeline *pipeline)
 {
-	SDL_Surface *surface = pipeline->binary;
-	if (!surface)
-		return NULL;
-	GdkPixbuf *image = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8,
-			surface->w, surface->h);
-	if (!image)
-		return NULL;
-	int stride = gdk_pixbuf_get_rowstride(image);
-	guchar *pixels = gdk_pixbuf_get_pixels(image);
-	for (int y = 0; y < surface->h; y++) {
-		guchar *row = pixels + (gsize)y * stride;
-		for (int x = 0; x < surface->w; x++) {
-			Uint8 value = get_gray(surface, x, y);
-			row[3 * x] = value;
-			row[3 * x + 1] = value;
-			row[3 * x + 2] = value;
-		}
-	}
-	return image;
+    return surface_preview(pipeline->binary);
 }
 
 void ocr_pipeline_clear(OcrPipeline *pipeline)

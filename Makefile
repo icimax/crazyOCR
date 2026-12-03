@@ -11,7 +11,7 @@ SDL_LIBS = $(shell $(PKG_CONFIG) --libs sdl2)
 
 TARGET = ocr-gui
 
-OBJS = main.o gui.o preprocess.o decoupage.o solver.o backend.o pipeline.o
+OBJS = main.o gui.o preprocess.o decoupage.o solver.o backend.o pipeline.o deskew.o
 
 .PHONY: all clean
 
@@ -25,7 +25,7 @@ main.o: main.c gui.h pipeline.h backend.h decoupage.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
 
 gui.o: gui.c gui.h preprocess.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_CFLAGS) -c $< -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_CFLAGS) $(SDL_CFLAGS) -c $< -o $@
 
 preprocess.o: preprocess.c preprocess.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SDL_CFLAGS) -c $< -o $@
@@ -41,6 +41,9 @@ backend.o: backend.c backend.h gui.h pipeline.h decoupage.h
 
 pipeline.o: pipeline.c pipeline.h preprocess.h decoupage.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_CFLAGS) $(SDL_CFLAGS) -c $< -o $@
+
+deskew.o: deskew.c deskew.h decoupage.h preprocess.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SDL_CFLAGS) -c $< -o $@
 
 clean:
 	$(RM) $(OBJS) $(TARGET)

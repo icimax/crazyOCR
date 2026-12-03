@@ -85,88 +85,131 @@ static gboolean solve_words(Job *job, char **rows, char **words,
 	return ok;
 }
 
-
+/* Run rotation or OCR processing and release temporary text results. */
 static void worker(GTask *task, gpointer source, gpointer data,
-		GCancellable *cancel)
-{
+		GCancellable *cancel){
 	Job *job = data;
 	GError *error = NULL;
 	char **rows = NULL;
 	char **words = NULL;
+
 	(void)source;
 	(void)cancel;
-	gboolean ok = ocr_pipeline_build(job->input, &job->pipeline, &error);
-	job->preview = ocr_pipeline_preview(&job->pipeline);
-	if (!ok)
-		goto done;
-	if (job->action == OCR_PREPROCESS) {
-		char *directory = NULL;
-		if (ocr_pipeline_save_letters(&job->pipeline, &directory, &error)) {
+
+	if (job->action == OCR_AUTO_ROTATE){
+		double correction;
+
+		job->preview = ocr_pipeline_rotate(
+				job->input, &correction, &error);
+
+		if (job->preview){
 			job->message = g_strdup_printf(
-					"Letter images saved in %s (28 x 28 BMP).", directory);
+					"Grid axes aligned by %.2f degrees. ",
+					correction);
 		}
-		g_free(directory);
-		goto done;
 	}
-	if (!job->backend->recognize) {
-		job->message = g_strdup(
-				"Preprocessing completed. Character recognition is not "
-				"connected; the solver needs recognized letters and words.");
-		goto done;
+	else{
+		gboolean ok = ocr_pipeline_build(
+				job->input, &job->pipeline, &error);
+
+		job->preview = ocr_pipeline_preview(&job->pipeline);
+
+		if (ok){
+			if (job->action == OCR_PREPROCESS){
+				char *directory = NULL;
+
+				if (ocr_pipeline_save_letters(
+							&job->pipeline, &directory, &error)){
+					job->message = g_strdup_printf(
+							"Letter images saved in %s (28 x 28 BMP).",
+							directory);
+				}
+
+				g_free(directory);
+			}
+			else if (!job->backend->recognize){
+				job->message = g_strdup(
+						"Preprocessing completed. Character recognition "
+						"is not connected; the solver needs recognized "
+						"letters and words.");
+			}
+			else{
+				ok = job->backend->recognize(
+						&job->pipeline, &rows, &words,
+						job->backend->recognize_data, &error);
+
+				if (ok){
+					if (!valid_text(job, rows, words)){
+						g_set_error_literal(
+								&error, G_IO_ERROR,
+								G_IO_ERROR_INVALID_DATA,
+								"Recognition returned invalid grid "
+								"or words.");
+					}
+					else{
+						job->recognized = TRUE;
+
+						if (job->action == OCR_SOLVE){
+							solve_words(job, rows, words, &error);
+						}
+						else{
+							job->message = g_strdup("Character recognition completed.");
+						}
+					}
+				}
+			}
+		}
 	}
-	ok = job->backend->recognize(&job->pipeline, &rows, &words,
-			job->backend->recognize_data, &error);
-	if (!ok)
-		goto done;
-	if (!valid_text(job, rows, words)) {
-		g_set_error_literal(&error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
-				"Recognition returned invalid grid or words.");
-		goto done;
-	}
-	job->recognized = TRUE;
-	if (job->action == OCR_SOLVE)
-		solve_words(job, rows, words, &error);
-	else
-		job->message = g_strdup("Character recognition completed.");
-done:
-	if (error) {
+
+	if (error){
 		g_free(job->message);
 		job->message = g_strdup(error->message);
 		g_clear_error(&error);
 	}
-	if (!job->message)
+
+	if (!job->message){
 		job->message = g_strdup("Processing failed without an error message.");
+	}
+
 	g_strfreev(rows);
 	g_strfreev(words);
 	g_task_return_boolean(task, TRUE);
 }
 
-static void finished(GObject *source, GAsyncResult *result, gpointer data)
-{
+/* Update the GUI after processing and release the application hold */
+static void finished(GObject *source, GAsyncResult *result, gpointer data){
 	Job *job = g_task_get_task_data(G_TASK(result));
 	(void)source;
 	(void)data;
+
 	g_task_propagate_boolean(G_TASK(result), NULL);
 	if (job->preview)
 		ocr_gui_set_image(job->gui, job->preview);
-	ocr_gui_set_progress(job->gui,
-			job->pipeline.cells.cols, job->pipeline.cells.rows,
-			(guint)job->pipeline.words.len, job->pipeline.grid_found,
-			job->pipeline.words_found, job->recognized);
+
+	if (job->action != OCR_AUTO_ROTATE || job->preview){
+		ocr_gui_set_progress(job->gui,
+				job->pipeline.cells.cols,
+				job->pipeline.cells.rows,
+				(guint)job->pipeline.words.len,
+				job->pipeline.grid_found,
+				job->pipeline.words_found,
+				job->recognized);
+	}
+
 	ocr_gui_set_status(job->gui, job->message);
 	ocr_gui_set_busy(job->gui, FALSE);
 	g_application_release(G_APPLICATION(job->backend->app));
 }
 
 void ocr_backend_request(OcrGui *gui, OcrAction action,
-		GdkPixbuf *image, gpointer data)
-{
+		GdkPixbuf *image, gpointer data){
 	if (action != OCR_PREPROCESS && action != OCR_RECOGNIZE &&
-			action != OCR_SOLVE) {
+			action != OCR_SOLVE && action != OCR_AUTO_ROTATE){
 		ocr_gui_set_status(gui, "This action is not connected yet.");
 		return;
 	}
-	if (!image) {
+
+	if (!image){
 		ocr_gui_set_status(gui, "Load an image first.");
 		return;
 	}

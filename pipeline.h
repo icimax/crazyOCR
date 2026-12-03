@@ -14,6 +14,8 @@ typedef struct {
 	gboolean words_found;
 } OcrPipeline;
 
+GdkPixbuf *ocr_pipeline_rotate(GdkPixbuf *image, double *correction,
+        GError **error);
 gboolean ocr_pipeline_build(GdkPixbuf *image, OcrPipeline *out,
 		GError **error);
 GdkPixbuf *ocr_pipeline_preview(const OcrPipeline *pipeline);

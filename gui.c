@@ -1,5 +1,6 @@
 #include "gui.h"
 #include "preprocess.h"
+#include "deskew.h"
 
 struct OcrGui{
 	GtkWidget *window;
@@ -93,6 +94,7 @@ void ocr_gui_set_busy(OcrGui *gui, gboolean busy){
 	gui->busy = busy;
 	gtk_widget_set_sensitive(gui->menu, !busy);
 	gtk_widget_set_sensitive(gui->save, !busy);
+	gtk_widget_set_sensitive(gui->rotation_row, !busy);
 }
 
 void ocr_gui_set_image(OcrGui *gui, GdkPixbuf *image){
@@ -142,8 +144,8 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, gpointer data){
 		pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
 		pango_layout_get_pixel_size(layout, &tw, &th);
 		cairo_set_source_rgb(cr, 224.0 / 255.0,
-                         224.0 / 255.0,
-                         224.0 / 255.0);
+				224.0 / 255.0,
+				224.0 / 255.0);
 		cairo_move_to(cr, (width - tw) / 2, (height - th) / 2);
 		pango_cairo_show_layout(cr, layout);
 		g_object_unref(layout);
@@ -237,6 +239,8 @@ static void save_image(GtkWidget *widget, gpointer data){
 static void request_action(GtkWidget *widget, gpointer data){
 	// Call specific action
 	OcrGui *gui = data;
+	if (gui->busy)
+		return;
 	OcrAction action = GPOINTER_TO_INT(
 			g_object_get_data(G_OBJECT(widget), "action"));
 	if (action >= OCR_PREPROCESS && !gui->image){
@@ -370,6 +374,25 @@ static void rotation_requested(GtkWidget *widget, gpointer data){
 	g_free(message);
 }
 
+/* Dispatch automatic rotation to the backend worker. */
+static void auto_rotation_requested(GtkWidget *widget, gpointer data){
+    OcrGui *gui = data;
+    (void)widget;
+
+    if (gui->busy)
+        return;
+    if (!gui->image){
+        ocr_gui_set_status(gui, "Load an image first");
+        return;
+    }
+    if (!gui->request){
+        ocr_gui_set_status(gui, "Backend not connected");
+        return;
+    }
+
+    gui->request(gui, OCR_AUTO_ROTATE, gui->image, gui->user_data);
+}
+
 static GtkWidget *button(GtkWidget *box, const char *text,
 		GCallback callback, OcrGui *gui){
 	// Create button
@@ -462,7 +485,7 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 	gtk_widget_set_name(root, "ocr-root");
 	gtk_container_add(GTK_CONTAINER(gui->window), root);
-	
+
 	GtkWidget *banner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
 
 	gtk_widget_set_name(banner, "artwork-banner");
@@ -573,6 +596,7 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	gtk_box_pack_start(GTK_BOX(gui->rotation_row),
 			label("Angle (deg):"), FALSE, FALSE, 0);
 	gui->rotation_angle = gtk_spin_button_new_with_range(-360, 360, 0.5);
+	gtk_spin_button_set_value(GTK_SPIN_BUTTON(gui->rotation_angle), 0.0);
 	gtk_spin_button_set_digits(GTK_SPIN_BUTTON(gui->rotation_angle), 1);
 	gtk_spin_button_set_numeric(GTK_SPIN_BUTTON(gui->rotation_angle), TRUE);
 	gtk_spin_button_set_update_policy(
@@ -581,6 +605,8 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	gtk_box_pack_start(GTK_BOX(gui->rotation_row), gui->rotation_angle,
 			FALSE, FALSE, 0);
 	button(gui->rotation_row, "Rotate", G_CALLBACK(rotation_requested), gui);
+	button(gui->rotation_row, "Auto rotate", G_CALLBACK(auto_rotation_requested), gui);
+
 	footer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_widget_set_name(footer, "footer");
 	gtk_box_pack_start(GTK_BOX(root), footer, FALSE, FALSE, 0);
