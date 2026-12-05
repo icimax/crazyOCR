@@ -135,6 +135,106 @@ int otsu_method(SDL_Surface *surface, unsigned long hist[256])
     }
     return threshold;
 }
+void stretch_contrast(SDL_Surface *s, int low_permille, int high_permille)
+{
+    unsigned long hist[256];
+    compute_histogram(s, hist);
+    unsigned long total = (unsigned long)s->w * (unsigned long)s->h;
+    unsigned long low_cut = total * (unsigned long)low_permille / 1000;
+    unsigned long high_cut = total * (unsigned long)high_permille / 1000;
+
+    int lo = 0;
+    unsigned long acc = 0;
+    while (lo < 255 && acc + hist[lo] <= low_cut)
+    {
+        acc += hist[lo++];
+    }
+    int hi = 255;
+    acc = 0;
+    while (hi > 0 && acc + hist[hi] <= high_cut)
+    {
+        acc += hist[hi--];
+    }
+    if (hi - lo < 32)
+    {
+        return;
+    }
+    Uint8 lut[256];
+    for (int i = 0; i < 256; i++)
+    {
+        int v = (i - lo) * 255 / (hi - lo);
+        lut[i] = (Uint8)(v < 0 ? 0 : (v > 255 ? 255 : v));
+    }
+    for (int y = 0; y < s->h; y++)
+    {
+        for (int x = 0; x < s->w; x++)
+        {
+            Uint8 g = lut[get_gray(s, x, y)];
+            set_pixel(s, x, y, SDL_MapRGB(s->format, g, g, g));
+        }
+    }
+}
+
+int binarize_sauvola(SDL_Surface *s, int radius, double k)
+{
+    int w = s->w;
+    int h = s->h;
+    size_t stride = (size_t)w + 1;
+    size_t n = stride * ((size_t)h + 1);
+    Uint8 *gray = malloc((size_t)w * h);
+    unsigned long long *sum = calloc(n, sizeof(*sum));
+    unsigned long long *sq = calloc(n, sizeof(*sq));
+    if (gray == NULL || sum == NULL || sq == NULL)
+    {
+        free(gray);
+        free(sum);
+        free(sq);
+        return -1;
+    }
+    for (int y = 0; y < h; y++)
+    {
+        unsigned long long row = 0;
+        unsigned long long row2 = 0;
+        for (int x = 0; x < w; x++)
+        {
+            Uint8 g = get_gray(s, x, y);
+            gray[(size_t)y * w + x] = g;
+            row += g;
+            row2 += (unsigned long long)g * g;
+            sum[(size_t)(y + 1) * stride + x + 1] =
+                sum[(size_t)y * stride + x + 1] + row;
+            sq[(size_t)(y + 1) * stride + x + 1] =
+                sq[(size_t)y * stride + x + 1] + row2;
+        }
+    }
+    Uint32 black = SDL_MapRGB(s->format, 0, 0, 0);
+    Uint32 white = SDL_MapRGB(s->format, 255, 255, 255);
+    for (int y = 0; y < h; y++)
+    {
+        int y0 = y - radius < 0 ? 0 : y - radius;
+        int y1 = y + radius + 1 > h ? h : y + radius + 1;
+        for (int x = 0; x < w; x++)
+        {
+            int x0 = x - radius < 0 ? 0 : x - radius;
+            int x1 = x + radius + 1 > w ? w : x + radius + 1;
+            double area = (double)(x1 - x0) * (y1 - y0);
+            double a = (double)(sum[y1 * stride + x1] - sum[y0 * stride + x1]
+                - sum[y1 * stride + x0] + sum[y0 * stride + x0]);
+            double b = (double)(sq[y1 * stride + x1] - sq[y0 * stride + x1]
+                - sq[y1 * stride + x0] + sq[y0 * stride + x0]);
+            double mean = a / area;
+            double var = b / area - mean * mean;
+            double sd = var > 0 ? sqrt(var) : 0;
+            double t = mean * (1.0 + k * (sd / 128.0 - 1.0));
+            set_pixel(s, x, y, gray[(size_t)y * w + x] <= t ? black : white);
+        }
+    }
+    free(gray);
+    free(sum);
+    free(sq);
+    return 0;
+}
+
 
 void black_or_white(SDL_Surface *surface, int threshold)
 {
@@ -159,6 +259,25 @@ void black_or_white(SDL_Surface *surface, int threshold)
         }
 
     }
+}
+int binarize(SDL_Surface *s, int local)
+{
+    if (s == NULL)
+    {
+        return -1;
+    }
+    grayscale(s);
+    stretch_contrast(s, 2, 2);
+    if (local)
+    {
+        int side = s->w < s->h ? s->w : s->h;
+        int radius = side / 20 < 8 ? 8 : side / 20;
+        return binarize_sauvola(s, radius, 0.3);
+    }
+    unsigned long hist[256];
+    compute_histogram(s, hist);
+    black_or_white(s, otsu_method(s, hist));
+    return 0;
 }
 
 SDL_Surface *rotate(SDL_Surface *surface, double angle_deg, Uint8 fill)
