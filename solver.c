@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include "solver.h"
 
 /*
 goal (write function that takes one file name (fichier texte) and a word the function will give theposition of the first and last letter if its not found return not found if founf return(x0,y0)(x1,y1))
@@ -333,18 +334,16 @@ void solver(char *file, char *word)
 
 }
 
-
 /*
 int main(void)
 {
-    	solver("grille.txt", "CHAT");
-    	solver("grille.txt", "ROSE");
-    	solver("grille.txt", "PAIN");
-    	solver("grille.txt", "META");
+    	solver("grid.txt", "CHAT");
+    	solver("grid.txt", "ROSE");
+    	solver("grid.txt", "PAIN");
+    	solver("grid.txt", "META");
     	return 0;
 }
 */
-
 /*
 int main(int argc, char **argv)
 {

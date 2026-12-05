@@ -159,6 +159,7 @@ int get_boxes(int *labels, int w, int h, int count,
     *bl = component_boxes(labels, w, h, count, *bl);
     if (bl->items == NULL)
     {
+        free(labels);
         return -1;
     }
     return 0;

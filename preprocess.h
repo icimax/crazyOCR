@@ -4,8 +4,8 @@
 #include <SDL2/SDL.h>
 
 
-SDL_Surface *load_image(const char *path);
-void save_image(SDL_Surface *image, const char *path);
+SDL_Surface *load_sdl_image(const char *path);
+void save_sdl_image(SDL_Surface *image, const char *path);
 Uint8 get_gray(SDL_Surface *surface, int x, int y);
 Uint32 get_pixel(SDL_Surface *surface, int x, int y);
 void set_pixel(SDL_Surface *surface, int x, int y, Uint32 pixel);
