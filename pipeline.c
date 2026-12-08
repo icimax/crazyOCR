@@ -1,5 +1,6 @@
 #include "pipeline.h"
 #include "preprocess.h"
+#include "deskew.h"
 #include <gio/gio.h>
 #include <stdlib.h>
 #include <errno.h>
@@ -43,47 +44,132 @@ static SDL_Surface *to_surface(GdkPixbuf *image, GError **error)
 	}
 	return surface;
 }
+int stage_of(int status)
+{
+	switch (status) {
+	case LAYOUT_ERR_WORDS:
+		return 3;
+	case LAYOUT_ERR_CELLS:
+		return 2;
+	case LAYOUT_ERR_GRID:
+		return 1;
+	default:
+		return 0;
+	}
+}
+
+const char *layout_message(int status)
+{
+	switch (status) {
+	case LAYOUT_ERR_WORDS:
+		return "Grid detected, but the word list was not found.";
+	case LAYOUT_ERR_CELLS:
+		return "Grid region found, but its cells were not detected.";
+	case LAYOUT_ERR_MEM:
+		return "Not enough memory to analyze the image.";
+	default:
+		return "Grid region not detected.";
+	}
+}
+int try_layout(SDL_Surface *gray, int local, SDL_Surface **bin,
+		struct layout *layout, SDL_Surface **work, double *extra)
+{
+	*bin = SDL_ConvertSurface(gray, gray->format, 0);
+	if (!*bin)
+		return LAYOUT_ERR_MEM;
+	if (binarize(*bin, local) != 0)
+		return LAYOUT_ERR_MEM;
+	remove_small_components(*bin, auto_min_area(*bin), 0);
+	remove_small_components(*bin, 3, 1);
+	return analyze_layout_retry(*bin, local, layout, work, extra);
+}
+
 
 gboolean ocr_pipeline_build(GdkPixbuf *image, OcrPipeline *out,
 		GError **error)
 {
-	out->binary = to_surface(image, error);
-	if (!out->binary)
+	SDL_Surface *gray = to_surface(image, error);
+	if (!gray)
 		return FALSE;
-	grayscale(out->binary);
-	unsigned long histogram[256];
-	compute_histogram(out->binary, histogram);
-	int threshold = otsu_method(out->binary, histogram);
-	black_or_white(out->binary, threshold);
-
-	int count = 0;
-	int *labels = label_components(out->binary, &count);
-	if (!labels || count == 0) {
-		free(labels);
-		return fail(error, "Preprocessed image has no detected components.");
+	out->original = SDL_ConvertSurface(gray, gray->format, 0);
+	if (!out->original) {
+		SDL_FreeSurface(gray);
+		return fail(error, "Cannot copy the input image.");
 	}
-	struct box grid_box = {0};
-	struct box words_box = {0};
-	int grid_status = find_grid(out->binary, &grid_box, labels, count);
-	int words_status = -1;
-	if (grid_status == 0)
-		words_status = find_word_list(out->binary, &grid_box,
-				&words_box, labels, count);
-	free(labels);
-	if (grid_status != 0)
-		return fail(error, "Preprocessed image: grid region not detected.");
+	view_map_init(&out->map);
+	grayscale(gray);
 
-	out->grid = crop(out->binary, &grid_box);
-	if (!out->grid || find_cells(out->grid, &out->cells) != 0)
-		return fail(error, "Preprocessed image: grid cells not detected.");
+	double found = 0.0;
+	SDL_Surface *straight = deskew_apply(gray, &found);
+	if (straight) {
+		view_map_add(&out->map, found, gray, straight);
+		SDL_FreeSurface(gray);
+		gray = straight;
+	}
+
+	SDL_Surface *first = NULL;
+	SDL_Surface *bin = NULL;
+	SDL_Surface *work = NULL;
+	double extra = 0.0;
+	int status = LAYOUT_ERR_GRID;
+	int best = LAYOUT_ERR_GRID;
+	for (int local = 0; local <= 1; local++) {
+		status = try_layout(gray, local, &bin, &out->layout, &work,
+				&extra);
+		if (status == LAYOUT_OK)
+			break;
+		if (stage_of(status) > stage_of(best))
+			best = status;
+		if (!first)
+			first = bin;
+		else
+			SDL_FreeSurface(bin);
+		bin = NULL;
+	}
+	SDL_FreeSurface(gray);
+	if (status != LAYOUT_OK) {
+		out->binary = first;
+		return fail(error, layout_message(best));
+	}
+	view_map_add(&out->map, extra, bin, work);
+	SDL_FreeSurface(bin);
+	SDL_FreeSurface(first);
+	out->binary = work;
+	out->grid = work;
+	out->word_list = work;
+	out->cells = out->layout.cells;
+	out->words = out->layout.words;
 	out->grid_found = TRUE;
-	if (words_status != 0)
-		return fail(error, "Grid detected, but word-list region not found.");
-	out->word_list = crop(out->binary, &words_box);
-	if (!out->word_list || split_words(out->word_list, &out->words) != 0)
-		return fail(error, "Grid detected, but words could not be segmented.");
 	out->words_found = TRUE;
 	return TRUE;
+}
+GdkPixbuf *ocr_pipeline_draw_solution(OcrPipeline *pipeline,
+		const struct found_word *found, size_t count)
+{
+	SDL_Surface *surface = pipeline->original;
+	if (!surface || !pipeline->grid_found)
+		return NULL;
+	if (draw_solution(surface, &pipeline->map, &pipeline->layout,
+				found, count) != 0)
+		return NULL;
+	GdkPixbuf *image = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8,
+			surface->w, surface->h);
+	if (!image)
+		return NULL;
+	int stride = gdk_pixbuf_get_rowstride(image);
+	guchar *pixels = gdk_pixbuf_get_pixels(image);
+	for (int y = 0; y < surface->h; y++) {
+		guchar *row = pixels + (gsize)y * stride;
+		for (int x = 0; x < surface->w; x++) {
+			Uint8 r, g, b;
+			SDL_GetRGB(get_pixel(surface, x, y), surface->format,
+					&r, &g, &b);
+			row[3 * x] = r;
+			row[3 * x + 1] = g;
+			row[3 * x + 2] = b;
+		}
+	}
+	return image;
 }
 
 GdkPixbuf *ocr_pipeline_preview(const OcrPipeline *pipeline)
@@ -112,10 +198,8 @@ GdkPixbuf *ocr_pipeline_preview(const OcrPipeline *pipeline)
 void ocr_pipeline_clear(OcrPipeline *pipeline)
 {
 	SDL_FreeSurface(pipeline->binary);
-	SDL_FreeSurface(pipeline->grid);
-	SDL_FreeSurface(pipeline->word_list);
-	grid_cells_free(&pipeline->cells);
-	box_list_free(&pipeline->words);
+	SDL_FreeSurface(pipeline->original);
+	layout_free(&pipeline->layout);
 	*pipeline = (OcrPipeline){0};
 }
 
@@ -151,7 +235,7 @@ gboolean ocr_pipeline_save_letters(const OcrPipeline *pipeline,
 	SDL_ClearError();
 	if (save_letters(path, pipeline->grid, &pipeline->cells,
 				pipeline->word_list, &pipeline->words,
-				LETTER_IMAGE_SIZE) != 0) {
+				LETTER_IMAGE_SIZE) < 0) {
 		const char *detail = SDL_GetError();
 		if (!detail || !*detail)
 			detail = "Letter extraction or splitting failed";

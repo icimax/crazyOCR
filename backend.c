@@ -69,10 +69,28 @@ static gboolean solve_words(Job *job, char **rows, char **words,
 	g_free(text);
 
 	if (ok){
-		for (guint i = 0; words[i] != NULL; i++) {
+		guint count = g_strv_length(words);
+		guint hits = 0;
+		struct found_word *found = g_new0(struct found_word, count);
+		for (guint i = 0; i < count; i++) {
 			g_print("%s: ", words[i]);
 			solver(path, words[i]);
+			found[i].x0 = -1;
+			if (solver_result(&found[i].x0, &found[i].y0,
+						&found[i].x1, &found[i].y1))
+			{
+				hits++;
+			}	
 		}
+		GdkPixbuf *solved = ocr_pipeline_draw_solution(
+				&job->pipeline, found, count);
+		if (solved) {
+			g_clear_object(&job->preview);
+			job->preview = solved;
+		}
+		g_free(found);
+		job->message = g_strdup_printf(
+				"Solver finished: %u of %u words found.", hits, count);
 	}
 
 	g_unlink(path);
@@ -148,7 +166,7 @@ static void finished(GObject *source, GAsyncResult *result, gpointer data)
 	(void)data;
 	g_task_propagate_boolean(G_TASK(result), NULL);
 	if (job->preview)
-		ocr_gui_set_image(job->gui, job->preview);
+		ocr_gui_set_preview(job->gui, job->preview);
 	ocr_gui_set_progress(job->gui,
 			job->pipeline.cells.cols, job->pipeline.cells.rows,
 			(guint)job->pipeline.words.len, job->pipeline.grid_found,

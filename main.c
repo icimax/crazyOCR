@@ -23,7 +23,7 @@ int main(int argc, char **argv){
     GtkApplication *app = gtk_application_new(
         "org.epita.ocrgui", (GApplicationFlags)0);
 
-    OcrBackend backend = {app, NULL, NULL};
+    OcrBackend backend = {app, ocr_recognize, NULL};
 
     g_signal_connect(
         app, "activate", G_CALLBACK(activate), &backend);

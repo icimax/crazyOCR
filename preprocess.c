@@ -1,15 +1,17 @@
 #include "preprocess.h"
 #include <math.h>
 #include <err.h>
+#include <stdlib.h>
+#include <SDL_image.h>
 
 double M_PI_ = 3.14159265358979323846;
 
 SDL_Surface *load_sdl_image(const char *path)
 {
-    SDL_Surface *tmp = SDL_LoadBMP(path);
+    SDL_Surface *tmp = IMG_Load(path);
     if (tmp == NULL)
     {
-        errx(1, "%s", SDL_GetError());
+        errx(1, "%s", IMG_GetError());
     }
     SDL_Surface *surf = SDL_ConvertSurfaceFormat(
         tmp, SDL_PIXELFORMAT_ARGB8888, 0);
@@ -101,7 +103,7 @@ void compute_histogram(SDL_Surface *surface, unsigned long hist[256])
 
 int otsu_method(SDL_Surface *surface, unsigned long hist[256])
 {
-    unsigned long tot = surface->h * surface->w;
+    unsigned long tot = (unsigned long)surface->h * surface->w;
     double sum = 0;
     for (int i=0; i<256;i++)
     {
@@ -345,5 +347,139 @@ SDL_Surface *rotate(SDL_Surface *surface, double angle_deg, Uint8 fill)
         }
     }
     return rot_surf;
+}
+
+
+int *label_components(SDL_Surface *surface, int *count)
+{
+    size_t n = (size_t)surface->w * (size_t)surface->h;
+    int * labels = calloc(n, sizeof(int));
+    if (labels == NULL)
+    {
+        return NULL;
+    }
+    int * stack = calloc(n, sizeof(int));
+    if (stack == NULL)
+    {
+        free(labels);
+        return NULL;
+    }
+    int top =0;
+    int next_label = 0;
+    Uint8 val = get_gray(surface, 0, 0);
+    for (int y=0; y<surface->h; y++)
+    {
+        for (int x = 0; x < surface->w; x++)
+        {
+            val = get_gray(surface, x, y);
+            int index = surface->w * y + x;
+            if (val >127 || labels[index] != 0)
+            {
+                continue;
+            }
+            next_label++;
+            labels[index] = next_label;
+            stack[top++] = index;
+
+            while (top > 0)
+            {
+                int cur = stack[--top];
+                int cx = cur %surface->w;
+                int cy = cur /surface->w;
+                for (int dy = -1; dy <=1; dy++)
+                {
+                    for (int dx = -1; dx <=1; dx++)
+                    {
+                        int nx = cx +dx;
+                        int ny = cy+dy;
+                        if (nx < 0 || nx >= surface->w|| ny <0 || ny >= surface->h)
+                        {
+                            continue;
+                        }
+                        int new_index = ny * surface->w + nx;
+                        if (labels[new_index] != 0 || get_gray(surface, nx, ny) >127)
+                        {
+                            continue;
+                        }
+                        labels[new_index] = next_label;
+                        stack[top++] = new_index;
+                    }
+                }
+            }
+        }
+    }
+    free(stack);
+    *count = next_label;
+    return labels;
+
+
+}
+
+void invert_binary(SDL_Surface *s)
+{
+    for (int y = 0; y < s->h; y++)
+    {
+        for (int x = 0; x < s->w; x++)
+        {
+            Uint8 g = 255 - get_gray(s, x, y);
+            set_pixel(s, x, y, SDL_MapRGB(s->format, g, g, g));
+        }
+    }
+}
+
+int erase_small(SDL_Surface *s, int min_area)
+{
+    int count = 0;
+    int *labels = label_components(s, &count);
+    if (labels == NULL)
+    {
+        return -1;
+    }
+    if (count == 0)
+    {
+        free(labels);
+        return 0;
+    }
+    long *area = calloc((size_t)count + 1, sizeof(long));
+    if (area == NULL)
+    {
+        free(labels);
+        return -1;
+    }
+    size_t total = (size_t)s->w * (size_t)s->h;
+    for (size_t i = 0; i < total; i++)
+    {
+        area[labels[i]]++;
+    }
+    Uint32 white = SDL_MapRGB(s->format, 255, 255, 255);
+    for (int y = 0; y < s->h; y++)
+    {
+        for (int x = 0; x < s->w; x++)
+        {
+            int l = labels[(size_t)y * s->w + x];
+            if (l > 0 && area[l] < min_area)
+            {
+                set_pixel(s, x, y, white);
+            }
+        }
+    }
+    free(area);
+    free(labels);
+    return 0;
+}
+int remove_small_components(SDL_Surface *s, int min_area, int invert)
+{
+    if (s == NULL || min_area < 1 || s->format->BytesPerPixel != 4)
+    {
+        return -1;
+    }
+    if (!invert)
+    {
+        return erase_small(s, min_area);
+    }
+    invert_binary(s);
+    int err = erase_small(s, min_area);
+    invert_binary(s);
+    return err;
 }
 

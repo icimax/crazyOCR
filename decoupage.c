@@ -5,6 +5,11 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <math.h>
+#include <string.h>
+
+int find_bands(const int *proj, int len, int **starts, int **ends);
+int find_lattice(const struct box_list *bl, int H, int w, int h,
+                 struct box *out, struct box_list *members);
 
 struct box_list component_boxes(int *labels,int w,int h, int count,struct box_list out)  // count is the number of number different 
 {
@@ -86,71 +91,67 @@ struct box_list component_boxes(int *labels,int w,int h, int count,struct box_li
     	return out;
 }
 
-
-
-int *label_components(SDL_Surface *surface, int *count)
+int box_in_region(const struct box *b, const struct box *r)
 {
-    int * labels = calloc(surface->h * surface->w, sizeof(int));
-    if (labels == NULL)
-    {
-        return NULL;
-    }
-    int * stack = calloc(surface->w * surface->h, sizeof(int));
-    if (stack == NULL)
-    {
-        free(labels);
-        return NULL;
-    }
-    int top =0;
-    int next_label = 0;
-    Uint8 val = get_gray(surface, 0, 0);
-    for (int y=0; y<surface->h; y++)
-    {
-        for (int x = 0; x < surface->w; x++)
-        {
-            val = get_gray(surface, x, y);
-            int index = surface->w * y + x;
-            if (val >127 || labels[index] != 0)
-            {
-                continue;
-            }
-            next_label++;
-            labels[index] = next_label;
-            stack[top++] = index;
+    int cx = b->x + b->w / 2;
+    int cy = b->y + b->h / 2;
+    return cx >= r->x && cx < r->x + r->w
+        && cy >= r->y && cy < r->y + r->h;
+}
 
-            while (top > 0)
-            {
-                int cur = stack[--top];
-                int cx = cur %surface->w;
-                int cy = cur /surface->w;
-                for (int dy = -1; dy <=1; dy++)
-                {
-                    for (int dx = -1; dx <=1; dx++)
-                    {
-                        int nx = cx +dx;
-                        int ny = cy+dy;
-                        if (nx < 0 || nx >= surface->w|| ny <0 || ny >= surface->h)
-                        {
-                            continue;
-                        }
-                        int new_index = ny * surface->w + nx;
-                        if (labels[new_index] != 0 || get_gray(surface, nx, ny) >127)
-                        {
-                            continue;
-                        }
-                        labels[new_index] = next_label;
-                        stack[top++] = new_index;
-                    }
-                }
-            }
+int letter_height(const struct box_list *bl, const struct box *region,
+                         int inside, int min_h, int max_h)
+{
+    if (min_h < 1 || max_h < min_h)
+    {
+        return 0;
+    }
+    int *hist = calloc((size_t)max_h + 3, sizeof(int));
+    if (hist == NULL)
+    {
+        return 0;
+    }
+    for (size_t i = 0; i < bl->len; i++)
+    {
+        const struct box *b = bl->items + i;
+        if (b->h < min_h || b->h > max_h)
+        {
+            continue;
+        }
+        if (region != NULL && box_in_region(b, region) != inside)
+        {
+            continue;
+        }
+        hist[b->h]++;
+    }
+    int best = 0;
+    int best_score = 0;
+    for (int h = min_h; h <= max_h; h++)
+    {
+        int score = hist[h - 1] + hist[h] + hist[h + 1];
+        if (score > 0 && score >= best_score)
+        {
+            best = h;
+            best_score = score;
         }
     }
-    free(stack);
-    *count = next_label;
-    return labels;
-
-
+    free(hist);
+    return best;
 }
+
+int is_letter_like(const struct box *b, int H)
+{
+    return b->h * 10 >= H * 6 && b->h * 10 <= H * 15
+        && b->w * 10 >= H && b->w * 10 <= H * 16;
+}
+
+int min_letter_h(const SDL_Surface *s)
+{
+    int m = (s->w < s->h ? s->w : s->h) / 150;
+    return m < 3 ? 3 : m;
+}
+
+
 int get_boxes(int *labels, int w, int h, int count,
                      struct box_list *bl)
 {
@@ -158,13 +159,255 @@ int get_boxes(int *labels, int w, int h, int count,
     bl->len = 0;
     *bl = component_boxes(labels, w, h, count, *bl);
     if (bl->items == NULL)
-    {
-        free(labels);
+    {  
         return -1;
     }
     return 0;
 }
+struct lat_ctx
+{
+    const struct box_list *bl;
+    size_t *idx;
+    size_t n;
+    double *cx;
+    double *cy;
+    double *nn;
+    size_t *par;
+    size_t *cnt;
+    size_t *mem;
+};
 
+size_t uf_find(size_t *p, size_t i)
+{
+    while (p[i] != i)
+    {
+        p[i] = p[p[i]];
+        i = p[i];
+    }
+    return i;
+}
+
+int cluster_is_lattice(const struct box_list *bl, const size_t *mem,
+                              size_t m, struct box *bounds)
+{
+    const struct box *f = bl->items + mem[0];
+    int x0 = f->x;
+    int y0 = f->y;
+    int x1 = f->x + f->w;
+    int y1 = f->y + f->h;
+    for (size_t k = 1; k < m; k++)
+    {
+        const struct box *b = bl->items + mem[k];
+        x0 = b->x < x0 ? b->x : x0;
+        y0 = b->y < y0 ? b->y : y0;
+        x1 = b->x + b->w > x1 ? b->x + b->w : x1;
+        y1 = b->y + b->h > y1 ? b->y + b->h : y1;
+    }
+    int bw = x1 - x0;
+    int bh = y1 - y0;
+    int *rp = calloc((size_t)bh, sizeof(int));
+    int *cp = calloc((size_t)bw, sizeof(int));
+    if (rp == NULL || cp == NULL)
+    {
+        free(rp);
+        free(cp);
+        return -1;
+    }
+    for (size_t k = 0; k < m; k++)
+    {
+        const struct box *b = bl->items + mem[k];
+        for (int y = b->y - y0; y < b->y - y0 + b->h; y++)
+        {
+            rp[y]++;
+        }
+        for (int x = b->x - x0; x < b->x - x0 + b->w; x++)
+        {
+            cp[x]++;
+        }
+    }
+    int *rs;
+    int *re;
+    int *cs;
+    int *ce;
+    int rows = find_bands(rp, bh, &rs, &re);
+    int cols = find_bands(cp, bw, &cs, &ce);
+    free(rp);
+    free(cp);
+    int ok = 0;
+    if (rows >= 5 && cols >= 5 && rs && re && cs && ce
+        && m * 100 >= (size_t)rows * (size_t)cols * 80)
+    {
+        double py = ((rs[rows - 1] + re[rows - 1]) - (rs[0] + re[0]))
+            / (2.0 * (rows - 1));
+        double px = ((cs[cols - 1] + ce[cols - 1]) - (cs[0] + ce[0]))
+            / (2.0 * (cols - 1));
+        ok = py > 0 && px > 0 && px * 100 >= py * 65
+            && px * 100 <= py * 155;
+    }
+    int err = rows < 0 || cols < 0;
+    free(rs);
+    free(re);
+    free(cs);
+    free(ce);
+    if (err)
+    {
+        return -1;
+    }
+    bounds->x = x0;
+    bounds->y = y0;
+    bounds->w = bw;
+    bounds->h = bh;
+    return ok;
+}
+int lattice_search(struct lat_ctx *c, int H, int w, int h,
+                          struct box *out, struct box_list *members)
+{
+    size_t n = c->n;
+    for (size_t i = 0; i < n; i++)
+    {
+        const struct box *b = c->bl->items + c->idx[i];
+        c->par[i] = i;
+        c->cx[i] = b->x + b->w / 2.0;
+        c->cy[i] = b->y + b->h / 2.0;
+    }
+    for (size_t i = 0; i < n; i++)
+    {
+        double best = -1;
+        for (size_t j = 0; j < n; j++)
+        {
+            double dx = c->cx[i] - c->cx[j];
+            double dy = c->cy[i] - c->cy[j];
+            double d = dx * dx + dy * dy;
+            if (j != i && (best < 0 || d < best))
+            {
+                best = d;
+            }
+        }
+        c->nn[i] = sqrt(best);
+    }
+    for (size_t i = 0; i < n; i++)
+    {
+        for (size_t j = i + 1; j < n; j++)
+        {
+            double dx = c->cx[i] - c->cx[j];
+            double dy = c->cy[i] - c->cy[j];
+            double m = c->nn[i] > c->nn[j] ? c->nn[i] : c->nn[j];
+            if (dx * dx + dy * dy <= 1.3 * 1.3 * m * m)
+            {
+                c->par[uf_find(c->par, i)] = uf_find(c->par, j);
+            }
+        }
+    }
+    for (size_t i = 0; i < n; i++)
+    {
+        c->cnt[uf_find(c->par, i)]++;
+    }
+    size_t best_root = n;
+    size_t best_cnt = 0;
+    struct box best_box = {0};
+    for (size_t r = 0; r < n; r++)
+    {
+        if (c->cnt[r] < 25 || c->cnt[r] <= best_cnt)
+        {
+            continue;
+        }
+        size_t m = 0;
+        for (size_t i = 0; i < n; i++)
+        {
+            if (uf_find(c->par, i) == r)
+            {
+                c->mem[m++] = c->idx[i];
+            }
+        }
+        struct box bounds;
+        int ok = cluster_is_lattice(c->bl, c->mem, m, &bounds);
+        if (ok < 0)
+        {
+            return -1;
+        }
+        if (ok)
+        {
+            best_root = r;
+            best_cnt = m;
+            best_box = bounds;
+        }
+    }
+    if (best_root == n)
+    {
+        return -1;
+    }
+    int margin = H / 4;
+    int x0 = best_box.x - margin < 0 ? 0 : best_box.x - margin;
+    int y0 = best_box.y - margin < 0 ? 0 : best_box.y - margin;
+    int x1 = best_box.x + best_box.w + margin;
+    int y1 = best_box.y + best_box.h + margin;
+    x1 = x1 > w ? w : x1;
+    y1 = y1 > h ? h : y1;
+    if (members != NULL)
+    {
+        members->items = malloc(best_cnt * sizeof(struct box));
+        if (members->items == NULL)
+        {
+            return -1;
+        }
+        members->len = 0;
+        for (size_t i = 0; i < n; i++)
+        {
+            if (uf_find(c->par, i) == best_root)
+            {
+                members->items[members->len++] = c->bl->items[c->idx[i]];
+            }
+        }
+    }
+    out->x = x0;
+    out->y = y0;
+    out->w = x1 - x0;
+    out->h = y1 - y0;
+    return 0;
+}
+int find_lattice_raw(const struct box_list *bl, int H, int w, int h,
+                        struct box *out, struct box_list *members)
+{
+    size_t *idx = malloc((bl->len + 1) * sizeof(size_t));
+    size_t n = 0;
+    if (idx == NULL)
+    {
+        return -1;
+    }
+    for (size_t i = 0; i < bl->len; i++)
+    {
+        if (is_letter_like(bl->items + i, H))
+        {
+            idx[n++] = i;
+        }
+    }
+    if (n < 25 || n > 6000)
+    {
+        free(idx);
+        return -1;
+    }
+    double *pos = malloc(3 * n * sizeof(double));
+    size_t *big = calloc(3 * n, sizeof(size_t));
+    int status = -1;
+    if (pos != NULL && big != NULL)
+    {
+        struct lat_ctx c;
+        c.bl = bl;
+        c.idx = idx;
+        c.n = n;
+        c.cx = pos;
+        c.cy = pos + n;
+        c.nn = pos + 2 * n;
+        c.par = big;
+        c.cnt = big + n;
+        c.mem = big + 2 * n;
+        status = lattice_search(&c, H, w, h, out, members);
+    }
+    free(pos);
+    free(big);
+    free(idx);
+    return status;
+}
 int find_grid(SDL_Surface *surface, struct box *out, int* labels, int count)
 {
     if (!surface || !out || !labels || count <= 0)
@@ -176,23 +419,311 @@ int find_grid(SDL_Surface *surface, struct box *out, int* labels, int count)
     {
         return -1;
     }
-    size_t best = 0;
-    long best_area = -1;
+    long *area = calloc((size_t)count + 1, sizeof(long));
+    if (area == NULL)
+    {
+        box_list_free(&bl);
+        return -1;
+    }
+    size_t total = (size_t)surface->w * (size_t)surface->h;
+    for (size_t i = 0; i < total; i++)
+    {
+        area[labels[i]]++;
+    }
+    int minh = min_letter_h(surface);
+    int min_side = 5 * minh;
+    size_t best = bl.len;
+    int best_n = 0;
+    int best_H = 0;
+    size_t fb = 0;
+    long fb_area = -1;
     for (size_t i = 0; i < bl.len; i++)
     {
-        long area = (long)bl.items[i].w * bl.items[i].h;
-        if (area > best_area)
+        const struct box *c = bl.items + i;
+        long box_area = (long)c->w * c->h;
+        if (box_area > fb_area)
         {
-            best_area = area;
+            fb_area = box_area;
+            fb = i;
+        }
+        if (c->w < min_side || c->h < min_side)
+        {
+            continue;
+        }
+        if (area[i + 1] * 10 > box_area * 4)
+        {
+            continue;
+        }
+        if (c->w * 10 < c->h * 4 || c->w * 10 > c->h * 25)
+        {
+            continue;
+        }
+        int H = letter_height(&bl, c, 1, minh, c->h);
+        if (H == 0)
+        {
+            continue;
+        }
+        int n_in = 0;
+        for (size_t j = 0; j < bl.len; j++)
+        {
+            if (j != i && box_in_region(bl.items + j, c)
+                && is_letter_like(bl.items + j, H))
+            {
+                n_in++;
+            }
+        }
+        if (n_in >= 25 && n_in > best_n)
+        {
+            best_n = n_in;
+            best_H = H;
             best = i;
         }
     }
-    *out = bl.items[best];
+    if (best == bl.len)
+    {
+        struct box lat;
+        int H0 = letter_height(&bl, NULL, 1, minh, surface->h);
+        if (H0 > 0 && find_lattice(&bl, H0, surface->w, surface->h,
+                                   &lat, NULL) == 0)
+        {
+            *out = lat;
+        }
+        else
+        {
+            *out = bl.items[fb];
+        }
+        
+        free(area);
+        box_list_free(&bl);
+        return 0;
+    }
+    const struct box *g = bl.items + best;
+    int x0 = surface->w;
+    int y0 = surface->h;
+    int x1 = -1;
+    int y1 = -1;
+    for (size_t j = 0; j < bl.len; j++)
+    {
+        const struct box *b = bl.items + j;
+        if (j == best || !box_in_region(b, g) || !is_letter_like(b, best_H))
+        {
+            continue;
+        }
+        if (b->x < x0)
+        {
+            x0 = b->x;
+        }
+        if (b->y < y0)
+        {
+            y0 = b->y;
+        }
+        if (b->x + b->w - 1 > x1)
+        {
+            x1 = b->x + b->w - 1;
+        }
+        if (b->y + b->h - 1 > y1)
+        {
+            y1 = b->y + b->h - 1;
+        }
+    }
+    int margin = best_H / 4;
+    x0 = x0 - margin < 0 ? 0 : x0 - margin;
+    y0 = y0 - margin < 0 ? 0 : y0 - margin;
+    x1 = x1 + margin > surface->w - 1 ? surface->w - 1 : x1 + margin;
+    y1 = y1 + margin > surface->h - 1 ? surface->h - 1 : y1 + margin;
+    out->x = x0;
+    out->y = y0;
+    out->w = x1 - x0 + 1;
+    out->h = y1 - y0 + 1;
+    free(area);
     box_list_free(&bl);
     return 0;
 }
 
-int find_word_list(SDL_Surface *surface, const struct box *grid,struct box *out, int*labels, int count)
+struct key_idx
+{
+    double v;
+    size_t i;
+};
+int cmp_key(const void *a, const void *b)
+{
+    double d = ((const struct key_idx *)a)->v
+             - ((const struct key_idx *)b)->v;
+    return (d > 0) - (d < 0);
+}
+int cmp_size(const void *a, const void *b)
+{
+    size_t x = *(const size_t *)a;
+    size_t y = *(const size_t *)b;
+    return (x > y) - (x < y);
+}
+static int trim_axis(struct box_list *m, int H, int axis)
+{
+    while (m->len >= 4)
+    {
+        size_t n = m->len;
+        struct key_idx *k = malloc(n * sizeof *k);
+        size_t *cnt = malloc(n * sizeof *cnt);
+        size_t *srt = malloc(n * sizeof *srt);
+        char *drop = calloc(n, 1);
+        if (k == NULL || cnt == NULL || srt == NULL || drop == NULL)
+        {
+            free(k); free(cnt); free(srt); free(drop);
+            return -1;
+        }
+        for (size_t i = 0; i < n; i++)
+        {
+            const struct box *b = m->items + i;
+            k[i].v = axis ? b->y + b->h / 2.0 : b->x + b->w / 2.0;
+            k[i].i = i;
+        }
+        qsort(k, n, sizeof *k, cmp_key);
+        size_t g = 0;
+        for (size_t i = 0; i < n; i++)
+        {
+            if (i > 0 && k[i].v - k[i - 1].v <= H / 3.0)
+            {
+                cnt[g - 1]++;
+            }
+            else
+            {
+                cnt[g++] = 1;
+            }
+        }
+        memcpy(srt, cnt, g * sizeof *srt);
+        qsort(srt, g, sizeof *srt, cmp_size);
+        size_t med = srt[g / 2];
+        size_t f0 = 0, f1 = cnt[0];
+        size_t l0 = n - cnt[g - 1], l1 = n;
+        int first_bad = cnt[0] * 10 < 6 * med
+                        || k[f1 - 1].v - k[f0].v > H;
+        int last_bad = cnt[g - 1] * 10 < 6 * med
+                       || k[l1 - 1].v - k[l0].v > H;
+        size_t a = 0, z = 0;
+        if (g >= 5 && first_bad)
+        {
+            a = f0; z = f1;
+        }
+        else if (g >= 5 && last_bad)
+        {
+            a = l0; z = l1;
+        }
+        if (z == a)
+        {
+            free(k); free(cnt); free(srt); free(drop);
+            break;
+        }
+        for (size_t i = a; i < z; i++)
+        {
+            drop[k[i].i] = 1;
+        }
+        size_t out = 0;
+        for (size_t i = 0; i < n; i++)
+        {
+            if (!drop[i])
+            {
+                m->items[out++] = m->items[i];
+            }
+        }
+        m->len = out;
+        free(k); free(cnt); free(srt); free(drop);
+    }
+    return 0;
+}
+
+int find_lattice(const struct box_list *bl, int H, int w, int h,
+                 struct box *out, struct box_list *members)
+{
+    struct box_list own = { NULL, 0 };
+    struct box_list *m = members != NULL ? members : &own;
+    if (find_lattice_raw(bl, H, w, h, out, m) != 0)
+    {
+        return -1;
+    }
+    size_t before = m->len;
+    if (trim_axis(m, H, 1) != 0 || trim_axis(m, H, 0) != 0)
+    {
+        box_list_free(m);
+        return -1;
+    }
+    if (m->len != before && m->len > 0)
+    {
+        int x0 = m->items[0].x, y0 = m->items[0].y;
+        int x1 = x0 + m->items[0].w, y1 = y0 + m->items[0].h;
+        for (size_t i = 1; i < m->len; i++)
+        {
+            const struct box *b = m->items + i;
+            x0 = b->x < x0 ? b->x : x0;
+            y0 = b->y < y0 ? b->y : y0;
+            x1 = b->x + b->w > x1 ? b->x + b->w : x1;
+            y1 = b->y + b->h > y1 ? b->y + b->h : y1;
+        }
+        int mg = H / 4;
+        x0 = x0 - mg < 0 ? 0 : x0 - mg;
+        y0 = y0 - mg < 0 ? 0 : y0 - mg;
+        x1 = x1 + mg > w ? w : x1 + mg;
+        y1 = y1 + mg > h ? h : y1 + mg;
+        out->x = x0;
+        out->y = y0;
+        out->w = x1 - x0;
+        out->h = y1 - y0;
+    }
+    if (members == NULL)
+    {
+        box_list_free(m);
+    }
+    return 0;
+}
+
+
+
+void cell_span(double center, double pitch, int *a, int *b)
+{
+    *a = (int)floor(center - pitch / 2.0 + 0.5);
+    *b = (int)floor(center + pitch / 2.0 + 0.5);
+}
+int refine_axis(const int *s, const int *e, int n, double *first,
+                       double *pitch)
+{
+    double *d = malloc((size_t)(n - 1) * sizeof(double));
+    if (d == NULL)
+    {
+        return -1;
+    }
+    double c0 = (s[0] + e[0]) / 2.0;
+    double cn = (s[n - 1] + e[n - 1]) / 2.0;
+    for (int i = 0; i < n - 1; i++)
+    {
+        d[i] = (s[i + 1] + e[i + 1]) / 2.0 - (s[i] + e[i]) / 2.0;
+    }
+    for (int i = 1; i < n - 1; i++)
+    {
+        double v = d[i];
+        int j = i - 1;
+        while (j >= 0 && d[j] > v)
+        {
+            d[j + 1] = d[j];
+            j--;
+        }
+        d[j + 1] = v;
+    }
+    double med = d[(n - 1) / 2];
+    free(d);
+    int cnt = n;
+    if (med > 0)
+    {
+        int k = (int)((cn - c0) / med + 0.5) + 1;
+        if (k >= 2 && k <= 2 * n)
+        {
+            cnt = k;
+        }
+    }
+    *first = c0;
+    *pitch = (cn - c0) / (cnt - 1);
+    return cnt;
+}
+
+int find_cells(SDL_Surface *grid_surface, struct grid_cells *out)
 {
     if (grid_surface == NULL || out == NULL)
     {
@@ -214,32 +745,21 @@ int find_word_list(SDL_Surface *surface, const struct box *grid,struct box *out,
     {
         return -1;
     }
-    int *ws = malloc((size_t)count * 2 * sizeof(int));
+    int H = letter_height(&bl, NULL, 1, min_letter_h(grid_surface), h);
     int *rp = calloc((size_t)h, sizeof(int));
     int *cp = calloc((size_t)w, sizeof(int));
-    if (ws == NULL || rp == NULL || cp == NULL)
+    if (H == 0 || rp == NULL || cp == NULL)
     {
-        free(ws);
         free(rp);
         free(cp);
         box_list_free(&bl);
         return -1;
     }
-    int *hs = ws + count;
-    for (int i = 0; i < count; i++)
-    {
-        ws[i] = bl.items[i].w;
-        hs[i] = bl.items[i].h;
-    }
-    int med_w = median(ws, count);
-    int med_h = median(hs, count);
-
     int n_kept = 0;
-    for (int i = 0; i < count; i++)
+    for (size_t i = 0; i < bl.len; i++)
     {
         const struct box *b = bl.items + i;
-        if (b->h * 2 < med_h || b->h * 2 > med_h * 3
-            || b->w * 2 > med_w * 3)
+        if (!is_letter_like(b, H))
         {
             continue;
         }
@@ -253,12 +773,28 @@ int find_word_list(SDL_Surface *surface, const struct box *grid,struct box *out,
         }
         n_kept++;
     }
-    int rows = count_bands(rp, h);
-    int cols = count_bands(cp, w);
+    int *rs = NULL;
+    int *re = NULL;
+    int *cs = NULL;
+    int *ce = NULL;
+    int rows = find_bands(rp, h, &rs, &re);
+    int cols = find_bands(cp, w, &cs, &ce);
     box_list_free(&bl);
-    free(ws);
     free(rp);
     free(cp);
+    double cy0 = 0;
+    double py = 0;
+    double cx0 = 0;
+    double px = 0;
+    if (rows >= 5 && cols >= 5)
+    {
+        rows = refine_axis(rs, re, rows, &cy0, &py);
+        cols = refine_axis(cs, ce, cols, &cx0, &px);
+    }
+    free(rs);
+    free(re);
+    free(cs);
+    free(ce);
     if (rows < 5 || cols < 5 || n_kept * 5 < rows * cols * 4)
     {
         return -1;
@@ -270,12 +806,19 @@ int find_word_list(SDL_Surface *surface, const struct box *grid,struct box *out,
     }
     for (int r = 0; r < rows; r++)
     {
-        int y0 = r * h / rows;
-        int y1 = (r + 1) * h / rows;
+        int y0;
+        int y1;
+        cell_span(cy0 + r * py, py, &y0, &y1);
         for (int c = 0; c < cols; c++)
         {
-            int x0 = c * w / cols;
-            int x1 = (c + 1) * w / cols;
+            int x0;
+            int x1;
+            cell_span(cx0 + c * px, px, &x0, &x1);
+            if (x1 <= x0 || y1 <= y0)
+            {
+                free(cells);
+                return -1;
+            }
             struct box *cell = cells + r * cols + c;
             cell->x = x0;
             cell->y = y0;
@@ -289,7 +832,130 @@ int find_word_list(SDL_Surface *surface, const struct box *grid,struct box *out,
     out->cells = cells;
     return 0;
 }
+int gap_1d(int a0, int a1, int b0, int b1)
+{
+    int lo = a0 > b0 ? a0 : b0;
+    int hi = a1 < b1 ? a1 : b1;
+    return lo > hi ? lo - hi : 0;
+}
 
+int pick_text_cluster(const struct box_list *bl,
+                             const struct box *grid, int H,
+                             struct box *out)
+{
+    size_t *idx = malloc((bl->len + 1) * sizeof(size_t));
+    size_t n = 0;
+    if (idx == NULL)
+    {
+        return -1;
+    }
+    for (size_t i = 0; i < bl->len; i++)
+    {
+        if (is_letter_like(bl->items + i, H)
+            && !box_in_region(bl->items + i, grid))
+        {
+            idx[n++] = i;
+        }
+    }
+    if (n < 3 || n > 6000)
+    {
+        free(idx);
+        return -1;
+    }
+    size_t *par = malloc(2 * n * sizeof(size_t));
+    if (par == NULL)
+    {
+        free(idx);
+        return -1;
+    }
+    size_t *cnt = par + n;
+    for (size_t i = 0; i < n; i++)
+    {
+        par[i] = i;
+        cnt[i] = 0;
+    }
+    for (size_t i = 0; i < n; i++)
+    {
+        const struct box *a = bl->items + idx[i];
+        for (size_t j = i + 1; j < n; j++)
+        {
+            const struct box *b = bl->items + idx[j];
+            int hg = gap_1d(a->x, a->x + a->w, b->x, b->x + b->w);
+            int vg = gap_1d(a->y, a->y + a->h, b->y, b->y + b->h);
+            if (hg <= 10 * H && vg * 10 <= 22 * H)
+            {
+                par[uf_find(par, i)] = uf_find(par, j);
+            }
+        }
+    }
+    for (size_t i = 0; i < n; i++)
+    {
+        cnt[uf_find(par, i)]++;
+    }
+    size_t best = 0;
+    for (size_t r = 1; r < n; r++)
+    {
+        if (cnt[r] > cnt[best])
+        {
+            best = r;
+        }
+    }
+    if (cnt[best] < 3)
+    {
+        free(par);
+        free(idx);
+        return -1;
+    }
+    int x0 = bl->items[idx[0]].x;
+    int y0 = bl->items[idx[0]].y;
+    int x1 = x0;
+    int y1 = y0;
+    int first = 1;
+    for (size_t i = 0; i < n; i++)
+    {
+        if (uf_find(par, i) != best)
+        {
+            continue;
+        }
+        const struct box *b = bl->items + idx[i];
+        x0 = first || b->x < x0 ? b->x : x0;
+        y0 = first || b->y < y0 ? b->y : y0;
+        x1 = first || b->x + b->w > x1 ? b->x + b->w : x1;
+        y1 = first || b->y + b->h > y1 ? b->y + b->h : y1;
+        first = 0;
+    }
+    free(par);
+    free(idx);
+    out->x = x0;
+    out->y = y0;
+    out->w = x1 - x0;
+    out->h = y1 - y0;
+    return 0;
+}
+
+int find_word_list(SDL_Surface *surface, const struct box *grid,
+                   struct box *out, int *labels, int count)
+{
+    if (!surface || !grid || !out || !labels || count <= 0)
+    {
+        return -1;
+    }
+    int w = surface->w;
+    int h = surface->h;
+    struct box_list bl;
+    if (get_boxes(labels, w, h, count, &bl) != 0)
+    {
+        return -1;
+    }
+    int H = letter_height(&bl, grid, 0, min_letter_h(surface), surface->h);
+    int status = -1;
+    if (H > 0)
+    {
+        status = pick_text_cluster(&bl, grid, H, out);
+    }
+    box_list_free(&bl);
+    return status;
+}
 
 SDL_Surface *crop(SDL_Surface *surface, const struct box *b)
 {
@@ -501,14 +1167,217 @@ int split_words(SDL_Surface *list_surface, struct box_list *out)
 {
     return split_bands(list_surface, 1, out);
 }
+int ink_box_in_cols(SDL_Surface *s, int x0, int x1, struct box *out)
+{
+    int min_x = x1;
+    int max_x = -1;
+    int min_y = s->h;
+    int max_y = -1;
+    for (int y = 0; y < s->h; y++)
+    {
+        for (int x = x0; x < x1; x++)
+        {
+            if (get_gray(s, x, y) >= 128)
+            {
+                continue;
+            }
+            if (x < min_x)
+            {
+                min_x = x;
+            }
+            if (x > max_x)
+            {
+                max_x = x;
+            }
+            if (y < min_y)
+            {
+                min_y = y;
+            }
+            if (y > max_y)
+            {
+                max_y = y;
+            }
+        }
+    }
+    if (max_x < 0)
+    {
+        return -1;
+    }
+    out->x = min_x;
+    out->y = min_y;
+    out->w = max_x - min_x + 1;
+    out->h = max_y - min_y + 1;
+    return 0;
+}
+
+void merge_fragments(struct box_list *bl, int H)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < bl->len; i++)
+    {
+        struct box cur = bl->items[i];
+        if (n > 0)
+        {
+            struct box *p = bl->items + n - 1;
+            int gap = cur.x - (p->x + p->w);
+            int merged_w = cur.x + cur.w - p->x;
+            int narrow = p->w * 4 < H || cur.w * 4 < H;
+            if (narrow && gap * 100 <= 10 * H && merged_w * 10 <= 12 * H)
+            {
+                int y0 = p->y < cur.y ? p->y : cur.y;
+                int y1 = p->y + p->h > cur.y + cur.h
+                    ? p->y + p->h : cur.y + cur.h;
+                p->w = merged_w;
+                p->y = y0;
+                p->h = y1 - y0;
+                continue;
+            }
+        }
+        bl->items[n++] = cur;
+    }
+    bl->len = n;
+}
+int piece_count(const struct box *b, int H)
+{
+    if (b->w * 10 <= H * 14)
+    {
+        return 1;
+    }
+    int n = (int)((double)b->w / (0.75 * H) + 0.5);
+    return n < 2 ? 2 : n;
+}
+int split_wide(SDL_Surface *word, struct box_list *bl, int H)
+{
+    size_t total = 0;
+    for (size_t i = 0; i < bl->len; i++)
+    {
+        total += (size_t)piece_count(bl->items + i, H);
+    }
+    if (total == bl->len)
+    {
+        return 0;
+    }
+    int *proj = calloc((size_t)word->w, sizeof(int));
+    struct box *res = malloc(total * sizeof(struct box));
+    if (proj == NULL || res == NULL)
+    {
+        free(proj);
+        free(res);
+        return -1;
+    }
+    for (int y = 0; y < word->h; y++)
+    {
+        for (int x = 0; x < word->w; x++)
+        {
+            if (get_gray(word, x, y) < 128)
+            {
+                proj[x]++;
+            }
+        }
+    }
+    size_t k = 0;
+    for (size_t i = 0; i < bl->len; i++)
+    {
+        struct box b = bl->items[i];
+        int n = piece_count(&b, H);
+        if (n == 1)
+        {
+            res[k++] = b;
+            continue;
+        }
+        int start = b.x;
+        int end = b.x + b.w;
+        for (int p = 1; p <= n; p++)
+        {
+            int stop = end;
+            if (p < n)
+            {
+                int e = b.x + (int)((long)b.w * p / n);
+                int half = b.w / n / 5;
+                if (half < 1)
+                {
+                    half = 1;
+                }
+                int lo = e - half <= start ? start + 1 : e - half;
+                int hi = e + half >= end ? end - 1 : e + half;
+                int best = e;
+                if (lo <= hi)
+                {
+                    best = lo;
+                    for (int x = lo; x <= hi; x++)
+                    {
+                        if (proj[x] < proj[best]
+                            || (proj[x] == proj[best]
+                                && abs(x - e) < abs(best - e)))
+                        {
+                            best = x;
+                        }
+                    }
+                }
+                stop = best + 1;
+            }
+            struct box piece;
+            if (stop > start && ink_box_in_cols(word, start, stop, &piece) == 0)
+            {
+                res[k++] = piece;
+            }
+            start = stop;
+        }
+    }
+    free(bl->items);
+    bl->items = res;
+    bl->len = k;
+    free(proj);
+    return 0;
+}
 
 int split_letters(SDL_Surface *word_surface, struct box_list *out)
 {
-    return split_bands(word_surface, 0, out);
+    if (split_bands(word_surface, 0, out) != 0)
+    {
+        return -1;
+    }
+    int H = word_surface->h;
+    merge_fragments(out, H);
+    if (split_wide(word_surface, out, H) != 0 || out->len == 0)
+    {
+        box_list_free(out);
+        return -1;
+    }
+    return 0;
 }
 
 
 
+int auto_min_area(SDL_Surface *s)
+{
+    int count = 0;
+    int *labels = label_components(s, &count);
+    if (labels == NULL || count == 0)
+    {
+        free(labels);
+        return 4;
+    }
+    struct box_list bl;
+    bl.items = NULL;
+    bl.len = 0;
+    bl = component_boxes(labels, s->w, s->h, count, bl);
+    free(labels);
+    if (bl.items == NULL)
+    {
+        return 4;
+    }
+    int H = letter_height(&bl, NULL, 1, min_letter_h(s), s->h);
+    box_list_free(&bl);
+    if (H == 0)
+    {
+        return 4;
+    }
+    int result = H * H / 20;
+    return result < 4 ? 4 : result;
+    box_list_free(&bl);
+    return result;
+}
 double area_value(SDL_Surface *s, int x, int y, double scale_x,double scale_y)
 {
     double sx0 = x * scale_x;
@@ -674,12 +1543,13 @@ int erase_lines(SDL_Surface *s)
             }
         }
         status = 0;
-        free(rows);
+        
+    }
+    free(rows);
     free(cols);
     free(kill_r);
     free(kill_c);
     return status;
-    }
 }
 
 
@@ -723,7 +1593,7 @@ int keep_main_components(SDL_Surface *s)
     }
     int best = -1;
     int best_any = 0;
-    for (int i = 0; i < count; i++)
+    for (size_t i = 0; i < bl.len; i++)
     {
         const struct box *b = bl.items + i;
         int cx2 = 2 * b->x + b->w;
@@ -909,6 +1779,7 @@ int save_letters(const char *dir, SDL_Surface *grid_surface,
         return -1;
     }
     char path[512];
+    int skipped = 0;
     if (mkdir(dir, 0755) != 0 && errno != EEXIST)
     {
         return -1;
@@ -924,10 +1795,12 @@ int save_letters(const char *dir, SDL_Surface *grid_surface,
                 return -1;
             }
             const struct box *b = cells->cells + r * cells->cols + c;
-            if (save_letter(grid_surface, b, size, path) != 0)
+            int st = save_letter(grid_surface, b, size, 1, path);
+            if (st < 0)
             {
                 return -1;
             }
+            skipped += st;
         }
     }
     for (size_t i = 0; i < words->len; i++)
@@ -951,7 +1824,7 @@ int save_letters(const char *dir, SDL_Surface *grid_surface,
                              "%s/word_%02d_l%02d%s" , dir,
                              (int)i, (int)j, extension);
             if (n < 0 || n >= 512
-                || save_letter(word, &letters.items[j], size, path) != 0)
+                || save_letter(word, &letters.items[j], size, 0,path) != 0)
             {
                 free(letters.items);
                 SDL_FreeSurface(word);
@@ -961,7 +1834,7 @@ int save_letters(const char *dir, SDL_Surface *grid_surface,
         free(letters.items);
         SDL_FreeSurface(word);
     }
-    return 0;
+    return skipped;
 
 }
 
@@ -1157,6 +2030,29 @@ int find_regions(SDL_Surface *bin, struct layout *out)
     free(labels);
     return status;
 }
+void clamp_box(struct box *b, int w, int h)
+{
+    int x1 = b->x + b->w;
+    int y1 = b->y + b->h;
+    if (b->x < 0)
+    {
+        b->x = 0;
+    }
+    if (b->y < 0)
+    {
+        b->y = 0;
+    }
+    if (x1 > w)
+    {
+        x1 = w;
+    }
+    if (y1 > h)
+    {
+        y1 = h;
+    }
+    b->w = x1 - b->x;
+    b->h = y1 - b->y;
+}
 
 int build_cells(SDL_Surface *bin, struct layout *out)
 {
@@ -1174,8 +2070,236 @@ int build_cells(SDL_Surface *bin, struct layout *out)
     size_t total = (size_t)out->cells.rows * out->cells.cols;
     for (size_t i = 0; i < total; i++)
     {
-        shift_box(out->cells.cells + i, out->grid.x, out->grid.y);
+        struct box *c = out->cells.cells + i;
+        shift_box(c, out->grid.x, out->grid.y);
+        clamp_box(c, bin->w, bin->h);
     }
+    return LAYOUT_OK;
+}
+int push_box(struct box_list *l, size_t *cap, struct box b)
+{
+    if (l->len == *cap)
+    {
+        size_t nc = *cap == 0 ? 16 : *cap * 2;
+        struct box *p = realloc(l->items, nc * sizeof(struct box));
+        if (p == NULL)
+        {
+            return -1;
+        }
+        l->items = p;
+        *cap = nc;
+    }
+    l->items[l->len++] = b;
+    return 0;
+}
+
+int list_letter_height(SDL_Surface *list)
+{
+    int count = 0;
+    int *labels = label_components(list, &count);
+    if (labels == NULL || count == 0)
+    {
+        free(labels);
+        return 0;
+    }
+    struct box_list bl;
+    int err = get_boxes(labels, list->w, list->h, count, &bl);
+    free(labels);
+    if (err != 0)
+    {
+        return 0;
+    }
+    int H = letter_height(&bl, NULL, 1, min_letter_h(list), list->h);
+    box_list_free(&bl);
+    return H;
+}
+int word_columns(SDL_Surface *list, int H, int **x0, int **x1)
+{
+    int *cp = calloc((size_t)list->w, sizeof(int));
+    if (cp == NULL)
+    {
+        return -1;
+    }
+    for (int y = 0; y < list->h; y++)
+    {
+        for (int x = 0; x < list->w; x++)
+        {
+            if (get_gray(list, x, y) < 128)
+            {
+                cp[x]++;
+            }
+        }
+    }
+    int *cs = NULL;
+    int *ce = NULL;
+    int n = find_bands(cp, list->w, &cs, &ce);
+    free(cp);
+    *x0 = NULL;
+    *x1 = NULL;
+    if (n <= 0)
+    {
+        free(cs);
+        free(ce);
+        return -1;
+    }
+    *x0 = malloc((size_t)n * sizeof(int));
+    *x1 = malloc((size_t)n * sizeof(int));
+    if (*x0 == NULL || *x1 == NULL)
+    {
+        free(*x0);
+        free(*x1);
+        free(cs);
+        free(ce);
+        return -1;
+    }
+    int k = 0;
+    (*x0)[0] = cs[0];
+    (*x1)[0] = ce[0];
+    for (int i = 1; i < n; i++)
+    {
+        if ((cs[i] - ce[i - 1] - 1) * 2 >= 3 * H)
+        {
+            k++;
+            (*x0)[k] = cs[i];
+        }
+        (*x1)[k] = ce[i];
+    }
+    free(cs);
+    free(ce);
+    return k + 1;
+}
+
+int split_word_list(SDL_Surface *list, struct box_list *out)
+{
+    if (list == NULL || out == NULL)
+    {
+        return -1;
+    }
+    out->items = NULL;
+    out->len = 0;
+    int *x0 = NULL;
+    int *x1 = NULL;
+    int H = list_letter_height(list);
+    int ncol = H > 0 ? word_columns(list, H, &x0, &x1) : -1;
+    if (ncol <= 0)
+    {
+        return -1;
+    }
+    size_t cap = 0;
+    int status = 0;
+    for (int c = 0; c < ncol && status == 0; c++)
+    {
+        struct box cb;
+        cb.x = x0[c];
+        cb.y = 0;
+        cb.w = x1[c] - x0[c] + 1;
+        cb.h = list->h;
+        struct box_list lines;
+        lines.items = NULL;
+        lines.len = 0;
+        SDL_Surface *col = crop(list, &cb);
+        if (col == NULL || split_bands(col, 1, &lines) != 0)
+        {
+            status = -1;
+        }
+        SDL_FreeSurface(col);
+        for (size_t i = 0; status == 0 && i < lines.len; i++)
+        {
+            struct box b = lines.items[i];
+            b.x += x0[c];
+            status = push_box(out, &cap, b);
+        }
+        box_list_free(&lines);
+    }
+    free(x0);
+    free(x1);
+    if (status != 0 || out->len == 0)
+    {
+        box_list_free(out);
+        return -1;
+    }
+    return 0;
+}
+
+int is_ring(SDL_Surface *bin, const struct box *l, int H)
+{
+    if (l->h * 10 < H * 7 || l->h * 10 > H * 13)
+    {
+        return 0;
+    }
+    if (l->w * 100 < l->h * 80 || l->w * 100 > l->h * 125)
+    {
+        return 0;
+    }
+    if (get_gray(bin, l->x + l->w / 2, l->y + l->h / 2) < 128)
+    {
+        return 0;
+    }
+    long ink = 0;
+    for (int y = l->y; y < l->y + l->h; y++)
+    {
+        for (int x = l->x; x < l->x + l->w; x++)
+        {
+            if (get_gray(bin, x, y) < 128)
+            {
+                ink++;
+            }
+        }
+    }
+    return ink * 100 <= 50L * l->w * l->h;
+}
+int strip_checkboxes(SDL_Surface *bin, struct layout *out)
+{
+    size_t n = out->words.len;
+    unsigned char *ring = calloc(2 * n + 2, 1);
+    if (ring == NULL)
+    {
+        return LAYOUT_ERR_MEM;
+    }
+    unsigned char *drop = ring + n + 1;
+    for (size_t i = 0; i < n; i++)
+    {
+        const struct box *wb = out->words.items + i;
+        if (out->letters[i].len >= 2
+            && is_ring(bin, out->letters[i].items, wb->h))
+        {
+            ring[i] = 1;
+        }
+    }
+    for (size_t i = 0; i < n; i++)
+    {
+        if (!ring[i])
+        {
+            continue;
+        }
+        size_t same = 0;
+        size_t rings = 0;
+        for (size_t j = 0; j < n; j++)
+        {
+            int dx = abs(out->words.items[j].x - out->words.items[i].x);
+            if (dx * 2 <= out->words.items[i].h)
+            {
+                same++;
+                rings += ring[j];
+            }
+        }
+        drop[i] = same >= 2 && rings * 10 >= same * 7;
+    }
+    for (size_t i = 0; i < n; i++)
+    {
+        if (!drop[i])
+        {
+            continue;
+        }
+        struct box_list *l = out->letters + i;
+        memmove(l->items, l->items + 1, (l->len - 1) * sizeof(struct box));
+        l->len--;
+        struct box *wb = out->words.items + i;
+        int right = wb->x + wb->w;
+        wb->x = l->items[0].x;
+        wb->w = right - wb->x;
+    }
+    free(ring);
     return LAYOUT_OK;
 }
 
@@ -1186,7 +2310,7 @@ int build_words(SDL_Surface *bin, struct layout *out)
     {
         return LAYOUT_ERR_WORDS;
     }
-    int err = split_words(l, &out->words);
+    int err = split_word_list(l, &out->words);
     SDL_FreeSurface(l);
     if (err != 0)
     {
@@ -1216,7 +2340,7 @@ int build_words(SDL_Surface *bin, struct layout *out)
             shift_box(out->letters[i].items + j, wb->x, wb->y);
         }
     }
-    return LAYOUT_OK;
+    return strip_checkboxes(bin, out);
 }
 
 int analyze_layout(SDL_Surface *bin, struct layout *out)
@@ -1246,27 +2370,112 @@ int analyze_layout(SDL_Surface *bin, struct layout *out)
     return status;
 }
 
-
-void draw_box(SDL_Surface *s, const struct box *b, Uint32 color,
-                     int t)
+int cell_has_ink(SDL_Surface *bin, const struct box *c)
 {
-    if (b->w <= 0 || b->h <= 0)
+    int mx = c->w / 5;
+    int my = c->h / 5;
+    for (int y = c->y + my; y < c->y + c->h - my; y++)
     {
-        return;
-    }
-    for (int k = 0; k < t && k < b->h && k < b->w; k++)
-    {
-        for (int i = 0; i < b->w; i++)
+        for (int x = c->x + mx; x < c->x + c->w - mx; x++)
         {
-            set_pixel(s, b->x + i, b->y + k, color);
-            set_pixel(s, b->x + i, b->y + b->h - 1 - k, color);
-        }
-        for (int j = 0; j < b->h; j++)
-        {
-            set_pixel(s, b->x + k, b->y + j, color);
-            set_pixel(s, b->x + b->w - 1 - k, b->y + j, color);
+            if (get_gray(bin, x, y) < 128)
+            {
+                return 1;
+            }
         }
     }
+    return 0;
+}
+
+int layout_is_sane(SDL_Surface *bin, const struct layout *l)
+{
+    if (bin == NULL || l == NULL || l->cells.cells == NULL)
+    {
+        return 0;
+    }
+    if (l->cells.rows < 5 || l->cells.cols < 5)
+    {
+        return 0;
+    }
+    if (l->words.len == 0 || l->letters == NULL)
+    {
+        return 0;
+    }
+    for (size_t i = 0; i < l->words.len; i++)
+    {
+        if (l->letters[i].len == 0)
+        {
+            return 0;
+        }
+    }
+    size_t total = (size_t)l->cells.rows * l->cells.cols;
+    size_t filled = 0;
+    for (size_t i = 0; i < total; i++)
+    {
+        filled += (size_t)cell_has_ink(bin, l->cells.cells + i);
+    }
+    return filled * 100 >= total * 85;
+}
+
+int analyze_layout_retry(SDL_Surface *bin, int local, struct layout *out,
+                         SDL_Surface **work, double *angle)
+{
+    static const double deltas[] = {0.0, 0.5, -0.5, 1.0, -1.0, 2.0, -2.0};
+    if (bin == NULL || out == NULL || work == NULL)
+    {
+        return LAYOUT_ERR_ARG;
+    }
+    *work = NULL;
+    if (angle != NULL)
+    {
+        *angle = 0.0;
+    }
+    int first_status = LAYOUT_ERR_ARG;
+    for (size_t i = 0; i < sizeof(deltas) / sizeof(deltas[0]); i++)
+    {
+        SDL_Surface *s;
+        if (deltas[i] == 0.0)
+        {
+            s = SDL_ConvertSurface(bin, bin->format, 0);
+        }
+        else
+        {
+            s = rotate(bin, deltas[i], 255);
+            if (s != NULL && binarize(s, local) != 0)
+            {
+                SDL_FreeSurface(s);
+                s = NULL;
+            }
+        }
+        if (s == NULL)
+        {
+            if (i == 0)
+            {
+                first_status = LAYOUT_ERR_MEM;
+            }
+            continue;
+        }
+        int status = analyze_layout(s, out);
+        if (i == 0)
+        {
+            first_status = status;
+        }
+        if (status == LAYOUT_OK && layout_is_sane(s, out))
+        {
+            *work = s;
+            if (angle != NULL)
+            {
+                *angle = deltas[i];
+            }
+            return LAYOUT_OK;
+        }
+        if (status == LAYOUT_OK)
+        {
+            layout_free(out);
+        }
+        SDL_FreeSurface(s);
+    }
+    return first_status == LAYOUT_OK ? LAYOUT_ERR_CELLS : first_status;
 }
 
 void draw_box(SDL_Surface *s, const struct box *b, Uint32 color,

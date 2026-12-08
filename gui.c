@@ -13,6 +13,7 @@ struct OcrGui{
 	GtkWidget *rotation_angle;
 	GdkPixbuf *original;
 	GdkPixbuf *image;
+	GdkPixbuf *source;
 	OcrRequest request;
 	gpointer user_data;
 	gboolean busy;
@@ -79,8 +80,18 @@ void ocr_gui_set_image(OcrGui *gui, GdkPixbuf *image){
 	g_object_ref(image);
 	g_clear_object(&gui->image);
 	gui->image = image;
-
+	g_clear_object(&gui->source);
+	gui->source = g_object_ref(image);
 	ocr_gui_set_progress(gui, 0, 0, 0, FALSE, FALSE, FALSE);
+	gtk_widget_queue_draw(gui->canvas);
+}
+
+void ocr_gui_set_preview(OcrGui *gui, GdkPixbuf *image){
+	// Display a result without replacing the input image
+	g_return_if_fail(GDK_IS_PIXBUF(image));
+	g_object_ref(image);
+	g_clear_object(&gui->image);
+	gui->image = image;
 	gtk_widget_queue_draw(gui->canvas);
 }
 
@@ -215,7 +226,7 @@ static void request_action(GtkWidget *widget, gpointer data){
 	OcrGui *gui = data;
 	OcrAction action = GPOINTER_TO_INT(
 			g_object_get_data(G_OBJECT(widget), "action"));
-	if (action >= OCR_PREPROCESS && !gui->image){
+	if (action >= OCR_PREPROCESS && !gui->source){
 		ocr_gui_set_status(gui, "Load an image first");
 		return;
 	}
@@ -223,7 +234,7 @@ static void request_action(GtkWidget *widget, gpointer data){
 		ocr_gui_set_status(gui, "Backend not connected");
 		return;
 	}
-	gui->request(gui, action, gui->image, gui->user_data);
+	gui->request(gui, action, gui->source, gui->user_data);
 }
 
 
