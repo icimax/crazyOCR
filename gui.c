@@ -417,6 +417,7 @@ static void destroy(GtkWidget *widget, gpointer data){
 	(void)widget;
 	g_clear_object(&gui->image);
 	g_clear_object(&gui->original);
+	g_clear_object(&gui->source);
 	g_free(gui);
 }
 

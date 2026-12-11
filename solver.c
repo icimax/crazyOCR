@@ -31,7 +31,19 @@ static void print_found(int row0, int col0, int row1, int col1)
     has_hit = 1;
     printf("(%d,%d)(%d,%d)\n", col0, row0, col1, row1);
 }
-
+int solver_result(int *x0, int *y0, int *x1, int *y1)
+{
+    if (!has_hit)
+    {
+        return 0;
+    }
+    *x0 = hit[0];
+    *y0 = hit[1];
+    *x1 = hit[2];
+    *y1 = hit[3];
+    has_hit = 0;
+    return 1;
+}
 int right(char **table,char *word,int size,int x,int y,int acce)
 {
 	int len=y;
@@ -257,19 +269,7 @@ void miniscule(char *x)
 }
 
 
-int solver_result(int *x0, int *y0, int *x1, int *y1)
-{
-    if (!has_hit)
-    {
-        return 0;
-    }
-    *x0 = hit[0];
-    *y0 = hit[1];
-    *x1 = hit[2];
-    *y1 = hit[3];
-    has_hit = 0;
-    return 1;
-}
+
 
 
 
