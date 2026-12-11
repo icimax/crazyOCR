@@ -1,174 +1,255 @@
 #include <stdio.h>
 #include <stdlib.h>
-#include "neural.h"
 #include <time.h>
+#include <math.h>
+#include "neural.h"
 
-void backward_propagation(struct network *net, float *expected) 
-{    // 1. parcours par couche
-    for (int i = net->size - 1; i > 0; i--) 
+#define IMG_SIZE (28 * 28)
+#define NUM_CLASSES 26
+#define MAX_SAMPLES 8192
+
+struct sample {
+    float *inputs;
+    int class_idx;
+};
+
+void backward_propagation(struct network *net, float *expected)
+{
+    for (int i = net->size - 1; i > 0; i--)
     {
         struct layer *current_layer = &net->layers[i];
         struct layer *prev_layer = &net->layers[i - 1];
-        // 2. parcours par neuronnes
-        for (int j = 0; j < current_layer->size; j++) 
+
+        for (int j = 0; j < current_layer->size; j++)
         {
             struct neuron *curr_neuron = &current_layer->neurons[j];
             float a = current_layer->outputs[j];
             float delta = 0.0f;
 
-            if (i == net->size - 1) 
+            if (i == net->size - 1)
             {
-                float prediction = a; 
-                float target = expected[j]; 
-                delta = (prediction - target) * a * (1.0f - a); // (prédiction - attendu) * dérivée_sigmoïde
-            } else { //relu derivate
+                /* SoftMax + Cross-Entropy : dL/dz_j = a_j - expected_j */
+                delta = a - expected[j];
+            }
+            else
+            {
                 float error_sum = 0.0f;
-                struct layer *next_layer = &net->layers[i + 1]; 
-                
+                struct layer *next_layer = &net->layers[i + 1];
+
                 for (int k = 0; k < next_layer->size; k++)
                     error_sum += next_layer->neurons[k].delta * next_layer->neurons[k].w[j];
-                
-                delta = error_sum * relu_derivative(a); 
+
+                delta = error_sum * relu_derivative(a);
             }
 
             curr_neuron->delta = delta;
 
-            // 3. Calcul des gradients dw db
             for (int k = 0; k < prev_layer->size; k++)
-                curr_neuron->dw[k] = delta * prev_layer->outputs[k]; // dw = delta * entrée 
+                curr_neuron->dw[k] = delta * prev_layer->outputs[k];
 
-            curr_neuron->db = delta;  // db = delta
+            curr_neuron->db = delta;
         }
     }
 }
 
 void network_training(struct network *net, float *inputs, float *expected, float learning_rate)
 {
-    network_forward(net, inputs); // Prédiction
+    network_forward(net, inputs);
+    backward_propagation(net, expected);
 
-    backward_propagation(net, expected); // Correction
-
-    for (int i = 1; i < net->size; i++) { // Descente de gradient
+    for (int i = 1; i < net->size; i++)
+    {
         struct layer *current_layer = &net->layers[i];
         struct layer *prev_layer = &net->layers[i - 1];
 
-        for (int j = 0; j < current_layer->size; j++) {
+        for (int j = 0; j < current_layer->size; j++)
+        {
             struct neuron *n = &current_layer->neurons[j];
 
-            for (int k = 0; k < prev_layer->size; k++) { // update des poids
+            for (int k = 0; k < prev_layer->size; k++)
                 n->w[k] -= learning_rate * n->dw[k];
-            }
 
-            n->b -= learning_rate * n->db; // update du poids
+            n->b -= learning_rate * n->db;
         }
     }
 }
 
+static void shuffle_samples(struct sample *samples, int count)
+{
+    for (int i = count - 1; i > 0; i--)
+    {
+        int j = rand() % (i + 1);
+        struct sample tmp = samples[i];
+        samples[i] = samples[j];
+        samples[j] = tmp;
+    }
+}
+
+static void add_pattern_samples(struct sample *samples, int *sample_count,
+                                const char *dataset_dir, char letter_dir,
+                                int class_idx, const char *pattern, int count)
+{
+    for (int img_idx = 0; img_idx < count; img_idx++)
+    {
+        if (*sample_count >= MAX_SAMPLES)
+            break;
+
+        char filepath[256];
+        snprintf(filepath, sizeof(filepath), pattern, dataset_dir, letter_dir, img_idx);
+
+        float *inputs = load_image_as_inputs(filepath);
+        if (!inputs)
+            continue;
+
+        samples[*sample_count].inputs = inputs;
+        samples[*sample_count].class_idx = class_idx;
+        (*sample_count)++;
+    }
+}
+
+static float compute_decayed_lr(float lr_init, float lr_min, int epoch, int total_epochs)
+{
+    if (total_epochs <= 1)
+        return lr_init;
+
+    float progress = (float)epoch / (float)(total_epochs - 1);
+    float decay = powf(lr_min / lr_init, progress);
+    return lr_init * decay;
+}
+
+static void free_samples(struct sample *samples, int count)
+{
+    for (int i = 0; i < count; i++)
+        free(samples[i].inputs);
+}
+
 int main(void)
 {
-    srand(time(NULL));
+    srand((unsigned int)time(NULL));
 
-    int height[] = {192, 26}; 
+    int height[] = {384, 26};
     int num_layers = 2;
-    int input_size = 32 * 32;
+    int input_size = IMG_SIZE;
     struct network *net = create_network(height, num_layers, input_size);
 
-    float learning_rate = 0.02f;
-    int epochs = 2000;
-    
+    float lr_init = 0.008f;
+    float lr_min  = 0.0003f;
+    int epochs = 1000;
+
     const char *dataset_names[] = {"dataset_clean", "dataset_bruite", "dataset_variations"};
-    const char *prefixes[] = {"clean", "bruit", "var"};
+    const char *maj_patterns[]  = {"data/%s/%c/clean_%03d.bmp", "data/%s/%c/bruit_%03d.bmp", "data/%s/%c/var_%03d.bmp"};
+    const char *min_patterns[]  = {"data/%s/%c/min_clean_%03d.bmp", "data/%s/%c/min_bruit_%03d.bmp", "data/%s/%c/min_var_%03d.bmp"};
+    const int counts_per_set[]  = {6, 20, 24};
     int num_datasets = 3;
 
-    printf("=== CrazyOCR Neural Network Training (Multi-Dataset) ===\n");
-    time_t start_time = time(NULL);
-    
-    for (int epoch = 0; epoch < epochs; epoch++) 
-    {        
-        // Mélange des lettres avec Fisher-Yates
-        int indices[26];
-        for (int i = 0; i < 26; i++) indices[i] = i;
+    struct sample samples[MAX_SAMPLES];
+    int sample_count = 0;
 
-        for (int i = 25; i > 0; i--) {
-            int j = rand() % (i + 1);
-            int temp = indices[i];
-            indices[i] = indices[j];
-            indices[j] = temp;
-        }
-
-        // Entraînement sur les lettres mélangées
-        for (int idx = 0; idx < 26; idx++) 
+    for (int l = 0; l < 26; l++)
+    {
+        char current_letter = 'A' + l;
+        for (int d = 0; d < num_datasets; d++)
         {
-            int l = indices[idx];
-            char current_letter = 'A' + l;
-
-            float expected[26];
-            for (int i = 0; i < 26; i++) {
-                expected[i] = 0.0f;
-            }
-            expected[l] = 1.0f;
-
-            // Boucle sur les 3 datasets (clean, bruite, variations)
-            for (int d = 0; d < num_datasets; d++) {
-                for (int img_idx = 0; img_idx < 6; img_idx++) 
-                {
-                    char filepath[256];
-                    snprintf(filepath, sizeof(filepath), "data/%s/%c/%s_%03d.bmp", 
-                             dataset_names[d], current_letter, prefixes[d], img_idx);
-
-                    float *inputs = load_image_as_inputs(filepath);
-                    if (!inputs) 
-                        continue;
-                        
-                    network_training(net, inputs, expected, learning_rate);
-
-                    free(inputs);
-                }
+            int repeats = (d == 0) ? 2 : 1;
+            for (int r = 0; r < repeats; r++)
+            {
+                add_pattern_samples(samples, &sample_count, dataset_names[d],
+                                    current_letter, l, maj_patterns[d], counts_per_set[d]);
+                add_pattern_samples(samples, &sample_count, dataset_names[d],
+                                    current_letter, l, min_patterns[d], counts_per_set[d]);
             }
         }
-        print_progress(epoch, epochs, start_time);        
+    }
+
+    printf("=== CrazyOCR Neural Network Training (Shuffled Maj + Min: %d images, lr %.4f -> %.4f) ===\n", sample_count, lr_init, lr_min);
+    time_t start_time = time(NULL);
+
+    for (int epoch = 0; epoch < epochs; epoch++)
+    {
+        float current_lr = compute_decayed_lr(lr_init, lr_min, epoch, epochs);
+        shuffle_samples(samples, sample_count);
+
+        for (int s = 0; s < sample_count; s++)
+        {
+            float expected[NUM_CLASSES] = {0.0f};
+            expected[samples[s].class_idx] = 1.0f;
+            network_training(net, samples[s].inputs, expected, current_lr);
+        }
+
+        print_progress(epoch + 1, epochs, start_time);
     }
 
     printf("\nDone !\n\n");
-
     save_weights(net, "weight.txt");
 
-    printf("Results :\n");
-    for (int d = 0; d < num_datasets; d++) {
-        printf("\n=== Évaluation sur : %s ===\n", dataset_names[d]);
-        int success_count = 0;
-        int total_count = 0;
+    printf("Results (toutes les variantes) :\n");
+    for (int d = 0; d < num_datasets; d++)
+    {
+        int maj_ok = 0, maj_tot = 0;
+        int min_ok = 0, min_tot = 0;
 
-        for (int l = 0; l < 26; l++) {
+        printf("\n=== Évaluation sur : %s (%d variantes maj + %d variantes min par lettre) ===\n",
+               dataset_names[d], counts_per_set[d], counts_per_set[d]);
+
+        for (int l = 0; l < 26; l++)
+        {
             char target_letter = 'A' + l;
-            char filepath[256];
-            
-            snprintf(filepath, sizeof(filepath), "data/%s/%c/%s_000.bmp", 
-                     dataset_names[d], target_letter, prefixes[d]);
+            int l_maj_ok = 0, l_min_ok = 0;
 
-            float *inputs = load_image_as_inputs(filepath);
-            if (!inputs)
-                continue;
+            for (int img_idx = 0; img_idx < counts_per_set[d]; img_idx++)
+            {
+                char filepath[256];
 
-            float *outputs = network_forward(net, inputs);
+                snprintf(filepath, sizeof(filepath), maj_patterns[d],
+                         dataset_names[d], target_letter, img_idx);
+                float *inputs = load_image_as_inputs(filepath);
+                if (inputs)
+                {
+                    float *outputs = network_forward(net, inputs);
+                    int predicted_class = argmax(outputs, NUM_CLASSES);
+                    maj_tot++;
+                    if (predicted_class == l)
+                    {
+                        maj_ok++;
+                        l_maj_ok++;
+                    }
+                    free(inputs);
+                }
 
-            int predicted_class = argmax(outputs, 26);
-            char predicted_letter = 'A' + predicted_class;
-
-            total_count++;
-            const char *icon = (predicted_letter == target_letter) ? "✔" : "X";
-            if (predicted_letter == target_letter) {
-                success_count++;
+                snprintf(filepath, sizeof(filepath), min_patterns[d],
+                         dataset_names[d], target_letter, img_idx);
+                inputs = load_image_as_inputs(filepath);
+                if (inputs)
+                {
+                    float *outputs = network_forward(net, inputs);
+                    int predicted_class = argmax(outputs, NUM_CLASSES);
+                    min_tot++;
+                    if (predicted_class == l)
+                    {
+                        min_ok++;
+                        l_min_ok++;
+                    }
+                    free(inputs);
+                }
             }
 
-            printf("Image: %s | Attendu: %c | Prédit: %c (confiance: %.2f%%) %s\n", 
-                   filepath, target_letter, predicted_letter, outputs[predicted_class] * 100.0f, icon);
-
-            free(inputs);
+            printf("Lettre %c | Maj: %2d/%2d | Min: %2d/%2d\n",
+                   target_letter, l_maj_ok, counts_per_set[d],
+                   l_min_ok, counts_per_set[d]);
         }
-        printf("Score pour %s : %d / %d (%.2f%%)\n", 
-               dataset_names[d], success_count, total_count, (float)success_count / total_count * 100.0f);
+
+        int total_ok = maj_ok + min_ok;
+        int total_cnt = maj_tot + min_tot;
+        if (total_cnt > 0)
+        {
+            printf("Score %s -> Maj: %d/%d (%.2f%%) | Min: %d/%d (%.2f%%) | Global: %d/%d (%.2f%%)\n",
+                   dataset_names[d],
+                   maj_ok, maj_tot, (float)maj_ok / maj_tot * 100.0f,
+                   min_ok, min_tot, (float)min_ok / min_tot * 100.0f,
+                   total_ok, total_cnt, (float)total_ok / total_cnt * 100.0f);
+        }
     }
 
+    free_samples(samples, sample_count);
     return 0;
 }

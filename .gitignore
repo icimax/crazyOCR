@@ -58,6 +58,10 @@ dkms.conf
 *.DS_Store
 
 # dataset
-./neuralnetwork/data/dataset_bruite/
-./neuralnetwork/data/dataset_clean/
-./neuralnetwork/data/dataset_variation/
+neuralnetwork/data/dataset_bruite/
+neuralnetwork/data/dataset_clean/
+neuralnetwork/data/dataset_variations/
+neuralnetwork/data/tmp_letters/
+neuralnetwork/data/gen_bmp
+neuralnetwork/inference
+neuralnetwork/training
