@@ -1,15 +1,35 @@
 #include "recognize.h"
 #include "neuralnetwork/neural.h"
+#include <stdlib.h>
+#include <locale.h>
 
+#define NET_INPUT (28 * 28)
 
-char read_letter(const char *dir, const char *name)
+struct network *get_network(void)
+{
+	static struct network *net = NULL;
+	static const char *paths[] = {
+		"neuralnetwork/weight.txt", "weight.txt"
+	};
+	for (size_t i = 0; net == NULL && i < G_N_ELEMENTS(paths); i++)
+		net = load_weights(paths[i], NET_INPUT);
+	return net;
+}
+
+char read_letter(struct network *net, const char *dir,
+		const char *name)
 {
 	char *path = g_build_filename(dir, name, NULL);
 	char letter = 'X';
 	if (g_file_test(path, G_FILE_TEST_EXISTS)) {
-		guchar c = (guchar)g_ascii_toupper((gchar)inference(path));
-		if (g_ascii_isalpha(c))
-			letter = (char)c;
+		float *inputs = load_image_as_inputs(path);
+		if (inputs) {
+			float *out = network_forward(net, inputs);
+			int k = argmax(out, net->layers[net->size - 1].size);
+			if (k >= 0 && k < 26)
+				letter = (char)('A' + k);
+			free(inputs);
+		}
 	}
 	g_free(path);
 	return letter;
@@ -20,6 +40,13 @@ gboolean ocr_recognize(const OcrPipeline *pipeline,
 		gpointer data, GError **error)
 {
 	(void)data;
+	struct network *net = get_network();
+	if (!net) {
+		g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED,
+				"Cannot load the network weights "
+				"(neuralnetwork/weight.txt).");
+		return FALSE;
+	}
 	char *dir = NULL;
 	if (!ocr_pipeline_save_letters(pipeline, &dir, error)) {
 		g_free(dir);
@@ -32,7 +59,7 @@ gboolean ocr_recognize(const OcrPipeline *pipeline,
 		grid[r] = g_new0(char, ncols + 1);
 		for (int c = 0; c < ncols; c++) {
 			char *name = g_strdup_printf("grid_r%02d_c%02d.bmp", r, c);
-			grid[r][c] = read_letter(dir, name);
+			grid[r][c] = read_letter(net, dir, name);
 			g_free(name);
 		}
 	}
@@ -44,7 +71,7 @@ gboolean ocr_recognize(const OcrPipeline *pipeline,
 		for (size_t j = 0; j < len; j++) {
 			char *name = g_strdup_printf("word_%02d_l%02d.bmp",
 					(int)i, (int)j);
-			list[i][j] = read_letter(dir, name);
+			list[i][j] = read_letter(net, dir, name);
 			g_free(name);
 		}
 	}

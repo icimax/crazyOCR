@@ -1,5 +1,5 @@
 #include "backend.h"
-
+#include "recognize.h"
 static void activate(GtkApplication *app, gpointer user_data){
     GtkWindow *window = gtk_application_get_active_window(app);
 
@@ -15,6 +15,7 @@ static void activate(GtkApplication *app, gpointer user_data){
 }
 
 int main(int argc, char **argv){
+    gtk_disable_setlocale();
     if (SDL_Init(0) != 0){
         g_printerr("SDL initialization failed: %s\n", SDL_GetError());
         return 1;

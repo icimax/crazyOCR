@@ -1746,6 +1746,38 @@ SDL_Surface *extract_cell_letter(SDL_Surface *surface, const struct box *b,
     return extract_core(surface, b, size, 1);
 }
 
+SDL_Surface *to_gray8(SDL_Surface *s)
+{
+    SDL_Surface *g = SDL_CreateRGBSurfaceWithFormat(
+        0, s->w, s->h, 8, SDL_PIXELFORMAT_INDEX8);
+    if (g == NULL)
+    {
+        return NULL;
+    }
+    SDL_Color pal[256];
+    for (int i = 0; i < 256; i++)
+    {
+        pal[i].r = (Uint8)i;
+        pal[i].g = (Uint8)i;
+        pal[i].b = (Uint8)i;
+        pal[i].a = 255;
+    }
+    if (SDL_SetPaletteColors(g->format->palette, pal, 0, 256) != 0)
+    {
+        SDL_FreeSurface(g);
+        return NULL;
+    }
+    for (int y = 0; y < s->h; y++)
+    {
+        Uint8 *row = (Uint8 *)g->pixels + y * g->pitch;
+        for (int x = 0; x < s->w; x++)
+        {
+            row[x] = (Uint8)get_gray(s, x, y);
+        }
+    }
+    return g;
+}
+
 
 int save_letter(SDL_Surface *s, const struct box *b, int size,
                 int cell_mode, const char *path)
@@ -1761,11 +1793,17 @@ int save_letter(SDL_Surface *s, const struct box *b, int size,
     }
     if (letter == NULL)
     {
+        return 1;
+    }
+    SDL_Surface *gray = to_gray8(letter);
+    SDL_FreeSurface(letter);
+    if (gray == NULL)
+    {
         return -1;
     }
-    int status = SDL_SaveBMP(letter, path);
-    SDL_FreeSurface(letter);
-    return status;
+    int status = SDL_SaveBMP(gray, path);
+    SDL_FreeSurface(gray);
+    return status == 0 ? 0 : -1;
 }
 
 int save_letters(const char *dir, SDL_Surface *grid_surface,
@@ -1817,21 +1855,24 @@ int save_letters(const char *dir, SDL_Surface *grid_surface,
             SDL_FreeSurface(word);
             return -1;
         }
-        char extension[5] = ".bmp";
         for (size_t j = 0; j < letters.len; j++)
         {
-            int n = snprintf(path, 512,
-                             "%s/word_%02d_l%02d%s" , dir,
-                             (int)i, (int)j, extension);
-            if (n < 0 || n >= 512
-                || save_letter(word, &letters.items[j], size, 0,path) != 0)
+            int n = snprintf(path, 512, "%s/word_%02d_l%02d.bmp",
+                             dir, (int)i, (int)j);
+            int st = -1;
+            if (n > 0 && n < 512)
             {
-                free(letters.items);
+                st = save_letter(word, &letters.items[j], size, 0, path);
+            }
+            if (st < 0)
+            {
+                box_list_free(&letters);
                 SDL_FreeSurface(word);
                 return -1;
             }
+            skipped += st;
         }
-        free(letters.items);
+        box_list_free(&letters);
         SDL_FreeSurface(word);
     }
     return skipped;
