@@ -2622,22 +2622,6 @@ void drop_short_words(struct layout *out)
     out->words.len = k;
 }
 
-void debug_words(const struct layout *out)
-{
-    for (size_t i = 0; i < out->words.len; i++)
-    {
-        const struct box *wb = out->words.items + i;
-        const struct box_list *l = out->letters + i;
-        fprintf(stderr, "word %zu: x=%d h=%d ring_group=%zu |", i, wb->x,
-                wb->h, ring_group(l, wb));
-        for (size_t j = 0; j < l->len && j < 5; j++)
-        {
-            fprintf(stderr, " (dx=%d w=%d h=%d)", l->items[j].x - wb->x,
-                    l->items[j].w, l->items[j].h);
-        }
-        fprintf(stderr, "\n");
-    }
-}
 int build_words(SDL_Surface *bin, struct layout *out)
 {
     erase_illustrations(bin, &out->list);
@@ -2676,9 +2660,7 @@ int build_words(SDL_Surface *bin, struct layout *out)
             shift_box(out->letters[i].items + j, wb->x, wb->y);
         }
     }
-    debug_words(out);
     int st = strip_checkboxes(bin, out);
-    debug_words(out);
     if (st == LAYOUT_OK)
     {
         drop_short_words(out);

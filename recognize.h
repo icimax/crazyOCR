@@ -7,4 +7,6 @@ gboolean ocr_recognize(const OcrPipeline *pipeline,
 		char ***rows, char ***words,
 		gpointer data, GError **error);
 
+void ocr_reload_network(void);
+
 #endif

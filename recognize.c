@@ -5,15 +5,22 @@
 
 #define NET_INPUT (28 * 28)
 
+static struct network *cached_net = NULL;
+
 struct network *get_network(void)
 {
 	static struct network *net = NULL;
 	static const char *paths[] = {
 		"neuralnetwork/weight.txt", "weight.txt"
 	};
-	for (size_t i = 0; net == NULL && i < G_N_ELEMENTS(paths); i++)
-		net = load_weights(paths[i], NET_INPUT);
-	return net;
+	for (size_t i = 0; cached_net == NULL && i < G_N_ELEMENTS(paths); i++)
+		cached_net = load_weights(paths[i], NET_INPUT);
+	return cached_net;
+}
+
+void ocr_reload_network(void)
+{
+	cached_net = NULL;
 }
 
 char read_letter( const char *dir,

@@ -20,7 +20,7 @@ all: $(TRAIN_BIN) $(INF_BIN)
 
 # --- Compilation des binaires ---
 $(TRAIN_BIN): $(TRAIN_SRC) $(TOOLS_SRC) neural.h
-	$(CC) $(CFLAGS) $(TRAIN_SRC) $(TOOLS_SRC) -o $(TRAIN_BIN) $(LDFLAGS)
+	$(CC) $(CFLAGS) -DTRAIN_STANDALONE $(TRAIN_SRC) $(TOOLS_SRC) -o $(TRAIN_BIN) $(LDFLAGS)
 
 $(INF_BIN): $(INF_SRC) $(TOOLS_SRC) neural.h
 	$(CC) $(CFLAGS) $(INF_SRC) $(TOOLS_SRC) -o $(INF_BIN) $(LDFLAGS)

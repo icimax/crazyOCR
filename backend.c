@@ -1,8 +1,14 @@
 #include "backend.h"
 #include "solver.h"
+#include "recognize.h"
+#include "neuralnetwork/neural.h"
 #include <glib/gstdio.h>
 #include <string.h>
 #include <unistd.h>
+
+#define TRAIN_EPOCHS 20
+#define TRAIN_WEIGHTS "neuralnetwork/weight.txt"
+#define TRAIN_DATASET "neuralnetwork/data/tool/dataset"
 
 typedef struct {
 	OcrGui *gui;
@@ -13,6 +19,7 @@ typedef struct {
 	OcrPipeline pipeline;
 	gboolean recognized;
 	char *message;
+	char *dataset;
 } Job;
 
 static void job_free(gpointer data)
@@ -22,6 +29,7 @@ static void job_free(gpointer data)
 	g_clear_object(&job->preview);
 	ocr_pipeline_clear(&job->pipeline);
 	g_free(job->message);
+	g_free(job->dataset);
 	g_free(job);
 }
 
@@ -113,6 +121,22 @@ static void worker(GTask *task, gpointer source, gpointer data,
 	char **words = NULL;
 	(void)source;
 	(void)cancel;
+	if (job->action == OCR_TRAIN) {
+		float accuracy = 0.0f;
+		int count = train_network(job->dataset, TRAIN_WEIGHTS,
+				TRAIN_EPOCHS, &accuracy);
+		if (count > 0) {
+			ocr_reload_network();
+			job->message = g_strdup_printf(
+					"Training done: %d images, %.1f%% accuracy. "
+					"Weights saved.", count, accuracy);
+		} else {
+			job->message = g_strdup_printf(
+					"No image a_0001.bmp, b_0001.bmp... in %s",
+					job->dataset);
+		}
+		goto done;
+	}
 	if (job->action == OCR_AUTO_ROTATE) {
 		double correction = 0.0;
 		job->preview = ocr_pipeline_rotate(job->input, &correction,
@@ -179,7 +203,8 @@ static void finished(GObject *source, GAsyncResult *result, gpointer data)
 		ocr_gui_set_image(job->gui, job->preview);
 	else if (job->preview)
 		ocr_gui_set_preview(job->gui, job->preview);
-	if (job->action != OCR_AUTO_ROTATE || job->preview) {
+	if (job->action != OCR_TRAIN &&
+			(job->action != OCR_AUTO_ROTATE || job->preview)) {
 		ocr_gui_set_progress(job->gui,
 				job->pipeline.cells.cols, job->pipeline.cells.rows,
 				(guint)job->pipeline.words.len, job->pipeline.grid_found,
@@ -190,9 +215,55 @@ static void finished(GObject *source, GAsyncResult *result, gpointer data)
 	g_application_release(G_APPLICATION(job->backend->app));
 }
 
+char *choose_dataset(GtkApplication *app)
+{
+	GtkWidget *dialog = gtk_file_chooser_dialog_new(
+			"Choose the dataset folder",
+			gtk_application_get_active_window(app),
+			GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+			"_Cancel", GTK_RESPONSE_CANCEL,
+			"_Train", GTK_RESPONSE_ACCEPT, NULL);
+
+	char *start = g_canonicalize_filename(TRAIN_DATASET, NULL);
+	if (g_file_test(start, G_FILE_TEST_IS_DIR))
+		gtk_file_chooser_set_current_folder(GTK_FILE_CHOOSER(dialog), start);
+	g_free(start);
+	char *folder = NULL;
+	if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT)
+		folder = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+	gtk_widget_destroy(dialog);
+	return folder;
+}
+
+void start_training(OcrGui *gui, gpointer data)
+{
+	OcrBackend *backend = data;
+	char *folder = choose_dataset(backend->app);
+	if (!folder) {
+		ocr_gui_set_status(gui, "Training cancelled.");
+		return;
+	}
+	Job *job = g_new0(Job, 1);
+	job->gui = gui;
+	job->backend = backend;
+	job->action = OCR_TRAIN;
+	job->dataset = folder;
+	ocr_gui_set_busy(gui, TRUE);
+	ocr_gui_set_status(gui, "Training... (progress bar in the terminal)");
+	g_application_hold(G_APPLICATION(backend->app));
+	GTask *task = g_task_new(NULL, NULL, finished, NULL);
+	g_task_set_task_data(task, job, job_free);
+	g_task_run_in_thread(task, worker);
+	g_object_unref(task);
+}
+
 void ocr_backend_request(OcrGui *gui, OcrAction action,
 		GdkPixbuf *image, gpointer data)
 {
+	if (action == OCR_TRAIN) {
+		start_training(gui, data);
+		return;
+	}
 	if (action != OCR_PREPROCESS && action != OCR_RECOGNIZE &&
 			action != OCR_SOLVE && action != OCR_AUTO_ROTATE) {
 		ocr_gui_set_status(gui, "This action is not connected yet.");
