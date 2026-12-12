@@ -42,6 +42,6 @@ void print_progress(int current, int total, time_t start_time);
 float *load_image_as_inputs(const char *filepath);
 char inference(int argc, char **argv);
 char inference_path(const char *path);
-int train_network(const char *dataset_dir, const char *weights_path,
-                  int epochs, float *accuracy);
+int train_network(const char *dataset_dir, const char *weights_path, int epochs, float *accuracy);
+float rand_he_uniform(int n);
 #endif

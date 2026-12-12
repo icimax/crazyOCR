@@ -7,7 +7,7 @@
 
 float sigmoidf(float x)
 {
-    return 1.f / (1.f + expf(-x));
+    return 1.0f / (1.0f + expf(-x));
 }
 
 float rand_float(void)
@@ -15,19 +15,24 @@ float rand_float(void)
     return (((float)rand() / (float)RAND_MAX) - 0.5f) * 0.1f;
 }
 
-float relu(float x) {
+float relu(float x)
+{
     return x > 0.0f ? x : 0.0f;
 }
 
-float relu_derivative(float x) {
+float relu_derivative(float x)
+{
     return x > 0.0f ? 1.0f : 0.0f;
 }
 
-int argmax(float *array, int size) {
+int argmax(float *array, int size)
+{
     int max_index = 0;
     float max_value = array[0];
-    for (int i = 1; i < size; i++) {
-        if (array[i] > max_value) {
+    for (int i = 1; i < size; i++)
+    {
+        if (array[i] > max_value)
+        {
             max_value = array[i];
             max_index = i;
         }
@@ -35,38 +40,72 @@ int argmax(float *array, int size) {
     return max_index;
 }
 
+float rand_he_uniform(int n)
+{
+    if (n <= 0)
+        return 0.0f;
+
+    float limit = sqrtf(6.0f / (float)n);
+    float r = (float)rand() / (float)RAND_MAX;
+
+    return -limit + r * (2.0f * limit);
+}
+
 struct network* create_network(int *height, int l_Size, int i_Size)
 {
-    struct network *net = malloc(sizeof(struct network));
-    net->size = l_Size;
-    net->layers = malloc(sizeof(struct layer) * l_Size);
+    if (!height || l_Size <= 0 || i_Size <= 0)
+        return NULL;
 
-    struct layer *cur;
+    struct network *net = malloc(sizeof(struct network));
+    if (!net)
+        return NULL;
+
+    net->size = l_Size;
+    net->layers = malloc(sizeof(struct layer) * (size_t)l_Size);
+    if (!net->layers)
+    {
+        free(net);
+        return NULL;
+    }
+
     for (int i = 0; i < l_Size; i++)
     {
-        cur = &net->layers[i];
+        struct layer *cur = &net->layers[i];
         cur->size = height[i];
-        cur->neurons = malloc(sizeof(struct neuron) * height[i]);
-        cur->outputs = malloc(sizeof(float) * height[i]);
+        cur->neurons = malloc(sizeof(struct neuron) * (size_t)height[i]);
+        cur->outputs = calloc((size_t)height[i], sizeof(float));
+        if (!cur->neurons || !cur->outputs)
+        {
+            free(cur->neurons);
+            free(cur->outputs);
+            free(net->layers);
+            free(net);
+            return NULL;
+        }
 
         for (int j = 0; j < height[i]; j++)
         {
             struct neuron *n = &cur->neurons[j];
-            
-            if (i==0)
-                n->num = i_Size;
-            else
-                n->num = height[i-1];
+            n->num = (i == 0) ? i_Size : height[i - 1];
 
-            n->w = malloc(sizeof(float)*n->num);
-            n->dw = malloc(sizeof(float)*n->num);
-            for (int k = 0; k < n->num; k++)
+            n->w = malloc(sizeof(float) * (size_t)n->num);
+            n->dw = calloc((size_t)n->num, sizeof(float));
+            if (!n->w || !n->dw)
             {
-                n->w[k]=rand_float();
-                n->dw[k]=0;
+                free(n->w);
+                free(n->dw);
+                free(cur->neurons);
+                free(cur->outputs);
+                free(net->layers);
+                free(net);
+                return NULL;
             }
-            n->b = rand_float();
-            n->db = 0;
+
+            for (int k = 0; k < n->num; k++)
+                n->w[k] = rand_he_uniform(n->num);
+
+            n->b = 0.0f;
+            n->db = 0.0f;
         }
     }
     return net;
@@ -136,36 +175,36 @@ float* network_forward(struct network *net, const float *inputs)
     {
         struct layer *layer = &net->layers[i];
         int is_output = (i == net->size - 1);
-        
+
         layer_forward(layer, current_inputs, is_output);
         current_inputs = layer->outputs;
     }
-    
+
     return net->layers[net->size - 1].outputs;
 }
 
 void save_weights(struct network *net, const char *filename)
 {
     FILE *f = fopen(filename, "w");
-    if (!f) 
+    if (!f)
     {
         perror("Erreur lors de l'ouverture du fichier pour la sauvegarde");
         return;
     }
 
     fprintf(f, "%d\n", net->size);
-    for (int i = 0; i < net->size; i++) 
+    for (int i = 0; i < net->size; i++)
         fprintf(f, "%d ", net->layers[i].size);
     fprintf(f, "\n");
 
-    for (int i = 0; i < net->size; i++) 
+    for (int i = 0; i < net->size; i++)
     {
         struct layer *layer = &net->layers[i];
-        for (int j = 0; j < layer->size; j++) 
+        for (int j = 0; j < layer->size; j++)
         {
             struct neuron *n = &layer->neurons[j];
             fprintf(f, "%f\n", n->b);
-            for (int k = 0; k < n->num; k++) 
+            for (int k = 0; k < n->num; k++)
                 fprintf(f, "%f ", n->w[k]);
             fprintf(f, "\n");
         }
@@ -177,25 +216,30 @@ void save_weights(struct network *net, const char *filename)
 struct network* load_weights(const char *filename, int i_Size)
 {
     FILE *f = fopen(filename, "r");
-    if (!f) {
+    if (!f)
+    {
         perror("Erreur lors de l'ouverture du fichier pour le chargement");
         return NULL;
     }
 
     int l_size;
-    if (fscanf(f, "%d", &l_size) != 1 || l_size <= 0) {
+    if (fscanf(f, "%d", &l_size) != 1 || l_size <= 0)
+    {
         fclose(f);
         return NULL;
     }
 
     int *height = malloc(sizeof(int) * (size_t)l_size);
-    if (!height) {
+    if (!height)
+    {
         fclose(f);
         return NULL;
     }
 
-    for (int i = 0; i < l_size; i++) {
-        if (fscanf(f, "%d", &height[i]) != 1) {
+    for (int i = 0; i < l_size; i++)
+    {
+        if (fscanf(f, "%d", &height[i]) != 1 || height[i] <= 0)
+        {
             free(height);
             fclose(f);
             return NULL;
@@ -203,56 +247,64 @@ struct network* load_weights(const char *filename, int i_Size)
     }
 
     struct network *net = malloc(sizeof(struct network));
-    if (!net) {
+    if (!net)
+    {
         free(height);
         fclose(f);
         return NULL;
     }
     net->size = l_size;
-    net->layers = malloc(sizeof(struct layer) * (size_t)l_size);
-    if (!net->layers) {
+    net->layers = calloc((size_t)l_size, sizeof(struct layer));
+    if (!net->layers)
+    {
         free(net);
         free(height);
         fclose(f);
         return NULL;
     }
 
-    for (int i = 0; i < l_size; i++) {
+    for (int i = 0; i < l_size; i++)
+    {
         struct layer *cur = &net->layers[i];
         cur->size = height[i];
-        cur->neurons = malloc(sizeof(struct neuron) * (size_t)height[i]);
-        cur->outputs = malloc(sizeof(float) * (size_t)height[i]);
-        if (!cur->neurons || !cur->outputs) {
+        cur->neurons = calloc((size_t)height[i], sizeof(struct neuron));
+        cur->outputs = calloc((size_t)height[i], sizeof(float));
+        if (!cur->neurons || !cur->outputs)
+        {
             free(height);
             fclose(f);
             return NULL;
         }
 
-        for (int j = 0; j < height[i]; j++) {
+        for (int j = 0; j < height[i]; j++)
+        {
             struct neuron *n = &cur->neurons[j];
             n->num = (i == 0) ? i_Size : height[i - 1];
 
             n->w = malloc(sizeof(float) * (size_t)n->num);
-            n->dw = malloc(sizeof(float) * (size_t)n->num);
-            if (!n->w || !n->dw) {
+            n->dw = calloc((size_t)n->num, sizeof(float));
+            if (!n->w || !n->dw)
+            {
                 free(height);
                 fclose(f);
                 return NULL;
             }
 
-            if (fscanf(f, "%f", &n->b) != 1) {
+            if (fscanf(f, "%f", &n->b) != 1)
+            {
                 free(height);
                 fclose(f);
                 return NULL;
             }
-            n->db = 0;
-            for (int k = 0; k < n->num; k++) {
-                if (fscanf(f, "%f", &n->w[k]) != 1) {
+            n->db = 0.0f;
+            for (int k = 0; k < n->num; k++)
+            {
+                if (fscanf(f, "%f", &n->w[k]) != 1)
+                {
                     free(height);
                     fclose(f);
                     return NULL;
                 }
-                n->dw[k] = 0;
             }
         }
     }
@@ -262,39 +314,44 @@ struct network* load_weights(const char *filename, int i_Size)
     return net;
 }
 
-void print_progress(int current, int total, time_t start_time) {
+void print_progress(int current, int total, time_t start_time)
+{
     int bar_width = 70;
-    int filled = (current * bar_width) / total;
+    int filled = (total > 0) ? (current * bar_width) / total : 0;
 
     time_t current_time = time(NULL);
     int elapsed = (int)difftime(current_time, start_time);
 
     printf("\rtraining : [");
-    for (int i = 0; i < bar_width; i++) {
-        if (i < filled) {
+    for (int i = 0; i < bar_width; i++)
+    {
+        if (i < filled)
             printf("#");
-        } else {
+        else
             printf(" ");
-        }
     }
     printf("]  %3ds", elapsed);
     fflush(stdout);
 }
 
-float *load_image_as_inputs(const char *filepath) {
+float *load_image_as_inputs(const char *filepath)
+{
     FILE *f = fopen(filepath, "rb");
-    if (!f) {
+    if (!f)
+    {
         fprintf(stderr, "Erreur ouverture fichier %s\n", filepath);
         return NULL;
     }
 
     unsigned char header[54];
-    if (fread(header, 1, 54, f) != 54) {
+    if (fread(header, 1, 54, f) != 54)
+    {
         fclose(f);
         return NULL;
     }
 
-    if (header[0] != 'B' || header[1] != 'M') {
+    if (header[0] != 'B' || header[1] != 'M')
+    {
         fprintf(stderr, "Erreur : pas un fichier BMP valide (%s)\n", filepath);
         fclose(f);
         return NULL;
@@ -314,46 +371,57 @@ float *load_image_as_inputs(const char *filepath) {
                        ((uint32_t)header[25] << 24));
     unsigned short bpp = (unsigned short)(header[28] | (header[29] << 8));
 
-    if (width != 28 || height != 28) {
+    int abs_height = (height < 0) ? -height : height;
+    if (width != 28 || abs_height != 28)
+    {
         fprintf(stderr, "Erreur : l'image doit être en 28x28 (trouvé: %dx%d)\n", width, height);
         fclose(f);
         return NULL;
     }
 
-    if (bpp != 8) {
+    if (bpp != 8)
+    {
         fprintf(stderr, "Erreur : BMP 8 bits attendu (trouvé: %u bpp)\n", bpp);
         fclose(f);
         return NULL;
     }
 
-    if (fseek(f, (long)data_offset, SEEK_SET) != 0) {
+    if (fseek(f, (long)data_offset, SEEK_SET) != 0)
+    {
         fclose(f);
         return NULL;
     }
 
     int input_size = 28 * 28;
     float *inputs = malloc((size_t)input_size * sizeof(float));
-    if (!inputs) {
+    if (!inputs)
+    {
         fclose(f);
         return NULL;
     }
 
     int row_bytes = width;
     int padding = (4 - (row_bytes % 4)) % 4;
+    int is_top_down = (height < 0);
 
-    for (int y = height - 1; y >= 0; y--) {
-        for (int x = 0; x < width; x++) {
+    for (int row = 0; row < 28; row++)
+    {
+        int y = is_top_down ? row : (27 - row);
+        for (int x = 0; x < 28; x++)
+        {
             unsigned char pixel;
-            if (fread(&pixel, 1, 1, f) != 1) {
+            if (fread(&pixel, 1, 1, f) != 1)
+            {
                 free(inputs);
                 fclose(f);
                 return NULL;
             }
 
-            int index = y * width + x;
+            int index = y * 28 + x;
             inputs[index] = 1.0f - ((float)pixel / 255.0f);
         }
-        if (padding > 0 && fseek(f, padding, SEEK_CUR) != 0) {
+        if (padding > 0 && fseek(f, padding, SEEK_CUR) != 0)
+        {
             free(inputs);
             fclose(f);
             return NULL;

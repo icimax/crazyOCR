@@ -123,6 +123,24 @@ static void free_samples(struct sample *samples, int count)
         free(samples[i].inputs);
 }
 
+static float *create_shifted_inputs(const float *src, int dx, int dy)
+{
+    float *dst = calloc(28*28, sizeof(float));
+    if (!dst)
+        return NULL;
+    for (int y = 0; y < 28; y++)
+    {
+        for (int x = 0; x < 28; x++)
+        {
+            int nx = x + dx;
+            int ny = y + dy;
+            if (nx >= 0 && nx < 28 && ny >= 0 && ny < 28)
+                dst[ny * 28 + nx] = src[y * 28 + x];
+        }
+    }
+    return dst;
+}
+
 static void load_extracted_samples(struct sample *samples, int *sample_count, const char *dataset_dir, int max_limit_per_letter)
 {
     for (int l = 0; l < 26; l++)
@@ -148,11 +166,40 @@ static void load_extracted_samples(struct sample *samples, int *sample_count, co
             samples[*sample_count].inputs = inputs;
             samples[*sample_count].class_idx = l;
             (*sample_count)++;
+/*
+            if (*sample_count < MAX_SAMPLES) 
+            { 
+                samples[*sample_count].inputs = create_shifted_inputs(inputs, 1, 0); 
+                samples[*sample_count].class_idx = l; 
+                (*sample_count)++; 
+            }
+
+            if (*sample_count < MAX_SAMPLES) 
+            {
+                samples[*sample_count].inputs = create_shifted_inputs(inputs, -1, 0); 
+                samples[*sample_count].class_idx = l; 
+                (*sample_count)++;
+            }
+
+            if (*sample_count < MAX_SAMPLES) 
+            {
+                samples[*sample_count].inputs = create_shifted_inputs(inputs, 0, 1); 
+                samples[*sample_count].class_idx = l; 
+                (*sample_count)++;
+            }
+
+            if (*sample_count < MAX_SAMPLES) 
+            {
+                samples[*sample_count].inputs = create_shifted_inputs(inputs, 0, -1); 
+                samples[*sample_count].class_idx = l; 
+                (*sample_count)++;
+            }
+*/
         }
     }
 }
-int train_network(const char *dataset_dir, const char *weights_path,
-                  int epochs, float *accuracy)
+
+int train_network(const char *dataset_dir, const char *weights_path, int epochs, float *accuracy)
 {
     srand((unsigned int)time(NULL));
 
@@ -161,8 +208,8 @@ int train_network(const char *dataset_dir, const char *weights_path,
     int input_size = IMG_SIZE;
     struct network *net = create_network(height, num_layers, input_size);
 
-    float lr_init = 0.008f;
-    float lr_min  = 0.0003f;
+    float lr_init = 0.001f;
+    float lr_min  = 0.0001f;
 /*
     const char *dataset_names[] = {"dataset_clean", "dataset_bruite", "dataset_variations"};
     const char *maj_patterns[]  = {"data/%s/%c/clean_%03d.bmp", "data/%s/%c/bruit_%03d.bmp", "data/%s/%c/var_%03d.bmp"};
@@ -195,7 +242,6 @@ int train_network(const char *dataset_dir, const char *weights_path,
         fprintf(stderr, "Cannot allocate the training samples.\n");
         return -1;
     }
-
     int sample_count = 0;
     load_extracted_samples(samples, &sample_count, dataset_dir, 9999);
 
@@ -210,15 +256,24 @@ int train_network(const char *dataset_dir, const char *weights_path,
 
     time_t start_time = time(NULL);
 
+    float smooth_factor = 0.05f;
+
     for (int epoch = 0; epoch < epochs; epoch++)
     {
         float current_lr = compute_decayed_lr(lr_init, lr_min, epoch, epochs);
         shuffle_samples(samples, sample_count);
 
+
         for (int s = 0; s < sample_count; s++)
         {
-            float expected[NUM_CLASSES] = {0.0f};
-            expected[samples[s].class_idx] = 1.0f;
+            float expected[NUM_CLASSES];
+            for (int c = 0; c < NUM_CLASSES; c++)
+            {
+                if (c == samples[s].class_idx)
+                    expected[c] = 1.0f - smooth_factor;
+                else
+                    expected[c] = smooth_factor / (NUM_CLASSES - 1);
+            }
             network_training(net, samples[s].inputs, expected, current_lr);
         }
 
@@ -307,6 +362,7 @@ int train_network(const char *dataset_dir, const char *weights_path,
     float percent = (float)ok / (float)sample_count * 100.0f;
     printf("Accuracy on the dataset: %d/%d (%.2f%%)\n", ok, sample_count,
            percent);
+
     if (accuracy)
         *accuracy = percent;
 
@@ -314,7 +370,6 @@ int train_network(const char *dataset_dir, const char *weights_path,
     free(samples);
     return sample_count;
 }
-
 #ifdef TRAIN_STANDALONE
 int main(void)
 {
@@ -323,3 +378,4 @@ int main(void)
     return count > 0 ? 0 : 1;
 }
 #endif
+
