@@ -1296,11 +1296,47 @@ int piece_push(struct box_list *l, size_t *cap, struct box b)
     l->items[l->len++] = b;
     return 0;
 }
+int stem_cut(const int *proj, struct box b, int H)
+{
+    for (int x = b.x + 1; x < b.x + b.w - 1; x++)
+    {
+        if (proj[x] * 100 > H * 15)
+        {
+            continue;
+        }
+        int wl = x - b.x;
+        int wr = b.x + b.w - x;
+        int small = wl < wr ? wl : wr;
+        if (small * 10 > H * 4 || small * 10 < H * 1)
+        {
+            continue;
+        }
+        int ml = 0;
+        int mr = 0;
+        for (int c = b.x; c < x; c++)
+        {
+            ml = proj[c] > ml ? proj[c] : ml;
+        }
+        for (int c = x + 1; c < b.x + b.w; c++)
+        {
+            mr = proj[c] > mr ? proj[c] : mr;
+        }
+        if (ml * 10 >= H * 4 && mr * 10 >= H * 4)
+        {
+            return x;
+        }
+    }
+    return -1;
+}
 
 int cut_box(SDL_Surface *word, const int *proj, struct box b, int H,
             struct box_list *res, size_t *cap)
 {
     int cut = -1;
+    if (b.w * 10 >= H * 11 && b.w * 10 <= H * 14)
+    {
+        cut = stem_cut(proj, b, H);
+    }
     if (b.w * 10 > H * 14)
     {
         int lo = b.x + H / 2;
@@ -2401,49 +2437,47 @@ int median_height_from(const struct box_list *l, size_t from)
 }
 size_t ring_group(const struct box_list *l, const struct box *wb)
 {
-    size_t k = 0;
-    while (k < l->len
-           && (l->items[k].x + l->items[k].w / 2 - wb->x) * 10
-              < wb->h * 12)
-    {
-        k++;
-    }
-    if (k == 0 || k + 3 > l->len)
-    {
-        return 0;
-    }
+    size_t best = 0;
     int right = 0;
-    for (size_t i = 0; i < k; i++)
+    for (size_t k = 1; k + 3 <= l->len; k++)
     {
-        int r = l->items[i].x + l->items[i].w;
+        int r = l->items[k - 1].x + l->items[k - 1].w;
         right = r > right ? r : right;
-    }
-    int gap = l->items[k].x - right;
-    int g[64];
-    size_t m = 0;
-    for (size_t j = k; j + 1 < l->len && m < 64; j++)
-    {
-        int d = l->items[j + 1].x - (l->items[j].x + l->items[j].w);
-        g[m++] = d < 0 ? 0 : d;
-    }
-    for (size_t a = 1; a < m; a++)
-    {
-        int v = g[a];
-        size_t b = a;
-        while (b > 0 && g[b - 1] > v)
+        if ((right - wb->x) * 10 > wb->h * 13)
         {
-            g[b] = g[b - 1];
-            b--;
+            break;
         }
-        g[b] = v;
+        int gap = l->items[k].x - right;
+        int g[64];
+        size_t m = 0;
+        for (size_t j = k; j + 1 < l->len && m < 64; j++)
+        {
+            int d = l->items[j + 1].x - (l->items[j].x + l->items[j].w);
+            g[m++] = d < 0 ? 0 : d;
+        }
+        for (size_t a = 1; a < m; a++)
+        {
+            int v = g[a];
+            size_t b = a;
+            while (b > 0 && g[b - 1] > v)
+            {
+                g[b] = g[b - 1];
+                b--;
+            }
+            g[b] = v;
+        }
+        int med = g[m / 2];
+        int hm = median_height_from(l, k);
+        int single_letter = k == 1 && l->items[0].h * 10 >= hm * 9
+            && l->items[0].h * 10 <= hm * 12
+            && l->items[0].w * 10 >= hm * 5 && l->items[0].w * 10 <= hm * 13;
+        if (gap * 5 >= wb->h && gap >= med + 2 && gap * 10 >= med * 14
+            && !single_letter)
+        {
+            best = k;
+        }
     }
-    int med = g[m / 2];
-    if ((right - wb->x) * 10 <= wb->h * 13 && gap * 5 >= wb->h
-        && gap >= med + 2 && gap * 10 >= med * 14)
-    {
-        return k;
-    }
-    return 0;
+    return best;
 }
 size_t checkbox_len(SDL_Surface *bin, const struct layout *out, size_t i)
 {
@@ -2463,15 +2497,17 @@ int text_x(SDL_Surface *bin, const struct layout *out, size_t i)
 int strip_checkboxes(SDL_Surface *bin, struct layout *out)
 {
     size_t n = out->words.len;
-    unsigned char *ring = calloc(2 * n + 2, 1);
+    unsigned char *ring = calloc(3 * n + 3, 1);
     if (ring == NULL)
     {
         return LAYOUT_ERR_MEM;
     }
     unsigned char *drop = ring + n + 1;
+    unsigned char *strong = ring + 2 * n + 2;
     for (size_t i = 0; i < n; i++)
     {
         ring[i] = checkbox_len(bin, out, i) > 0;
+        strong[i] = ring_group(out->letters + i, out->words.items + i) > 0;
     }
     for (size_t i = 0; i < n; i++)
     {
@@ -2481,17 +2517,22 @@ int strip_checkboxes(SDL_Surface *bin, struct layout *out)
         }
         size_t same = 0;
         size_t rings = 0;
+        size_t strongs = 0;
         int ti = text_x(bin, out, i);
         for (size_t j = 0; j < n; j++)
         {
             int dx = abs(text_x(bin, out, j) - ti);
-            if (dx * 2 <= out->words.items[i].h)
+            int bx = abs(out->words.items[j].x - out->words.items[i].x);
+            if (dx * 2 <= out->words.items[i].h
+                || bx * 2 <= out->words.items[i].h)
             {
                 same++;
                 rings += ring[j];
+                strongs += strong[j];
             }
         }
-        drop[i] = same >= 2 && rings * 10 >= same * 5;
+        drop[i] = same >= 2 && (rings * 10 >= same * 7
+                                || (strong[i] && strongs * 10 >= same * 5));
     }
     for (size_t i = 0; i < n; i++)
     {
