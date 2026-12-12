@@ -15,7 +15,8 @@ IMG_LIBS = $(shell $(PKG_CONFIG) --libs SDL2_image)
 TARGET = ocr-gui
 
 OBJS = main.o gui.o preprocess.o decoupage.o deskew.o display.o \
-       solver.o backend.o pipeline.o recognize.o neuralnetwork/tools.o
+       solver.o backend.o pipeline.o recognize.o \
+	   neuralnetwork/tools.o neuralnetwork/inference.o
 
 .PHONY: all clean
 
@@ -58,6 +59,9 @@ pipeline.o: pipeline.c pipeline.h preprocess.h decoupage.h deskew.h display.h
 
 recognize.o: recognize.c recognize.h backend.h pipeline.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_CFLAGS) $(SDL_CFLAGS) -c $< -o $@
+
+neuralnetwork/inference.o: neuralnetwork/inference.c neuralnetwork/neural.h
+	$(CC) $(CFLAGS) -c neuralnetwork/inference.c -o neuralnetwork/inference.o
 
 clean:
 	$(RM) $(OBJS) $(TARGET)

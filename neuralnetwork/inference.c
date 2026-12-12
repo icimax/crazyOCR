@@ -47,3 +47,35 @@ char inference(int argc, char **argv)
     free(inputs);
     return predicted_upper;
 }
+
+
+static int predict(const char *path, float *score)
+{
+    static struct network *net = NULL;
+    if (!net) {
+        net = load_weights("neuralnetwork/weight.txt", INPUT_SIZE);
+        if (!net)
+            net = load_weights("weight.txt", INPUT_SIZE);
+        if (!net) {
+            fprintf(stderr, "Cannot load the model (weight.txt).\n");
+            return -1;
+        }
+    }
+    float *inputs = load_image_as_inputs(path);
+    if (!inputs) {
+        fprintf(stderr, "Cannot load image: %s\n", path);
+        return -1;
+    }
+    float *outputs = network_forward(net, inputs);
+    int k = argmax(outputs, net->layers[net->size - 1].size);
+    if (k >= 0 && k < NUM_CLASSES && score)
+        *score = outputs[k];
+    free(inputs);
+    return (k >= 0 && k < NUM_CLASSES) ? k : -1;
+}
+
+char inference_path(const char *path)
+{
+    int k = predict(path, NULL);
+    return k < 0 ? '\0' : (char)('A' + k);
+}

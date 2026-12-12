@@ -16,20 +16,15 @@ struct network *get_network(void)
 	return net;
 }
 
-char read_letter(struct network *net, const char *dir,
+char read_letter( const char *dir,
 		const char *name)
 {
 	char *path = g_build_filename(dir, name, NULL);
 	char letter = 'X';
 	if (g_file_test(path, G_FILE_TEST_EXISTS)) {
-		float *inputs = load_image_as_inputs(path);
-		if (inputs) {
-			float *out = network_forward(net, inputs);
-			int k = argmax(out, net->layers[net->size - 1].size);
-			if (k >= 0 && k < 26)
-				letter = (char)('A' + k);
-			free(inputs);
-		}
+		char c =inference_path(path);
+		if (c >= 'A' && c <= 'Z')
+			letter = c;
 	}
 	g_free(path);
 	return letter;
@@ -59,7 +54,7 @@ gboolean ocr_recognize(const OcrPipeline *pipeline,
 		grid[r] = g_new0(char, ncols + 1);
 		for (int c = 0; c < ncols; c++) {
 			char *name = g_strdup_printf("grid_r%02d_c%02d.bmp", r, c);
-			grid[r][c] = read_letter(net, dir, name);
+			grid[r][c] = read_letter(dir, name);
 			g_free(name);
 		}
 	}
@@ -71,7 +66,7 @@ gboolean ocr_recognize(const OcrPipeline *pipeline,
 		for (size_t j = 0; j < len; j++) {
 			char *name = g_strdup_printf("word_%02d_l%02d.bmp",
 					(int)i, (int)j);
-			list[i][j] = read_letter(net, dir, name);
+			list[i][j] = read_letter(dir, name);
 			g_free(name);
 		}
 	}

@@ -6,7 +6,7 @@
 
 #define IMG_SIZE (28 * 28)
 #define NUM_CLASSES 26
-#define MAX_SAMPLES 8192
+#define MAX_SAMPLES 108011
 
 struct sample {
     float *inputs;
@@ -123,6 +123,36 @@ static void free_samples(struct sample *samples, int count)
         free(samples[i].inputs);
 }
 
+static void load_extracted_samples(struct sample *samples, int *sample_count, const char *dataset_dir, int max_limit_per_letter)
+{
+    for (int l = 0; l < 26; l++)
+    {
+        char letter = 'a' + l;
+        int count_letter = 0;
+        for (int img_idx = 1; img_idx <= max_limit_per_letter; img_idx++)
+        {
+            if (*sample_count >= MAX_SAMPLES)
+                break;
+
+            char filepath[256];
+            snprintf(filepath, sizeof(filepath), "%s/%c_%04d.bmp", dataset_dir, letter, img_idx);
+
+            FILE *f = fopen(filepath, "rb"); 
+            if (!f)
+                break; 
+            fclose(f);
+
+            float *inputs = load_image_as_inputs(filepath);
+            if (!inputs)
+                continue;
+
+            samples[*sample_count].inputs = inputs;
+            samples[*sample_count].class_idx = l;
+            (*sample_count)++;
+            count_letter++;
+        }
+    }
+}
 int main(void)
 {
     srand((unsigned int)time(NULL));
@@ -134,8 +164,8 @@ int main(void)
 
     float lr_init = 0.008f;
     float lr_min  = 0.0003f;
-    int epochs = 1000;
-
+    int epochs = 20;
+/*
     const char *dataset_names[] = {"dataset_clean", "dataset_bruite", "dataset_variations"};
     const char *maj_patterns[]  = {"data/%s/%c/clean_%03d.bmp", "data/%s/%c/bruit_%03d.bmp", "data/%s/%c/var_%03d.bmp"};
     const char *min_patterns[]  = {"data/%s/%c/min_clean_%03d.bmp", "data/%s/%c/min_bruit_%03d.bmp", "data/%s/%c/min_var_%03d.bmp"};
@@ -159,7 +189,18 @@ int main(void)
                                     current_letter, l, min_patterns[d], counts_per_set[d]);
             }
         }
+    }*/
+
+    struct sample *samples = malloc(sizeof(struct sample) * MAX_SAMPLES); 
+    if (!samples) 
+    { 
+        fprintf(stderr, "Erreur d'allocation mémoire pour les échantillons.\\n"); 
+        return 1; 
     }
+
+    int sample_count = 0;
+    const char *dataset_dir = "data/dataset_2"; 
+    load_extracted_samples(samples, &sample_count, dataset_dir, 9999);
 
     printf("=== CrazyOCR Neural Network Training (Shuffled Maj + Min: %d images, lr %.4f -> %.4f) ===\n", sample_count, lr_init, lr_min);
     time_t start_time = time(NULL);
@@ -181,7 +222,7 @@ int main(void)
 
     printf("\nDone !\n\n");
     save_weights(net, "weight.txt");
-
+/*
     printf("Results (toutes les variantes) :\n");
     for (int d = 0; d < num_datasets; d++)
     {
@@ -249,7 +290,18 @@ int main(void)
                    total_ok, total_cnt, (float)total_ok / total_cnt * 100.0f);
         }
     }
+*/
 
+    int ok = 0;
+    for (int s = 0; s < sample_count; s++)
+    {
+        float *outputs = network_forward(net, samples[s].inputs);
+        if (argmax(outputs, NUM_CLASSES) == samples[s].class_idx)
+            ok++;
+    }
+    printf("Précision globale sur le dataset extrait : %d/%d (%.2f%%)\\n", ok, sample_count, (float)ok / sample_count * 100.0f);
+
+    free(samples);
     free_samples(samples, sample_count);
     return 0;
 }

@@ -41,4 +41,5 @@ struct network* load_weights(const char *filename, int i_Size);
 void print_progress(int current, int total, time_t start_time);
 float *load_image_as_inputs(const char *filepath);
 char inference(int argc, char **argv);
+char inference_path(const char *path);
 #endif

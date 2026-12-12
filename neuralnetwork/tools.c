@@ -351,10 +351,7 @@ float *load_image_as_inputs(const char *filepath) {
             }
 
             int index = y * width + x;
-            /* EMNIST : fond noir (0.0) et trait clair (1.0).
-               Si tes BMP sont trait noir sur fond blanc, décommente la ligne suivante :
-               inputs[index] = 1.0f - ((float)pixel / 255.0f); */
-            inputs[index] = (float)pixel / 255.0f;
+            inputs[index] = 1.0f - ((float)pixel / 255.0f);
         }
         if (padding > 0 && fseek(f, padding, SEEK_CUR) != 0) {
             free(inputs);

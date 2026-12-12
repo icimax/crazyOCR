@@ -12,7 +12,6 @@
 //word_(nummot en int)_(int pour quelle letrre cest dans le mot)
 //%s/grid_r%02d_c%02d.bmp
 //%s/word_%02d_l%02d%s
-
 //THE_FUNCTION cest la fonction qui obtient le truc
 
 

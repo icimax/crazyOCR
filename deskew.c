@@ -23,7 +23,6 @@ typedef struct {
 	double line_threshold;
 } Analysis;
 
-/* Wrap geometric correction into the half-open 90-degree interval. */
 static double wrap_angle(double angle){
 	while (angle < -45.0)
 		angle += 90.0;
@@ -32,7 +31,6 @@ static double wrap_angle(double angle){
 	return angle;
 }
 
-/* Bound the analysis resolution without modifying the supplied surface. */
 static SDL_Surface *preview_copy(SDL_Surface *image){
 	int largest = image->w;
 	if (image->h > largest)
@@ -52,7 +50,6 @@ static SDL_Surface *preview_copy(SDL_Surface *image){
 	return resize(image, width, height);
 }
 
-/* Add a fractional vote to adjacent distance bins. */
 static void vote(double *bins, int length, double position){
 	int index = (int)floor(position);
 	double fraction = position - index;
@@ -63,7 +60,6 @@ static void vote(double *bins, int length, double position){
 	}
 }
 
-/* Accumulate Hough distance votes for two perpendicular line families. */
 static void accumulate(Analysis *a, double angle){
 	double radians = angle * PI_VALUE / 180.0;
 	double s = sin(radians);
@@ -81,7 +77,6 @@ static void accumulate(Analysis *a, double angle){
 	}
 }
 
-/* Sum at most six separated strong peaks; require two supported lines. */
 static double line_score(const double *bins, int length, double threshold){
 	int selected[6];
 	int count = 0;
@@ -118,7 +113,6 @@ static double line_score(const double *bins, int length, double threshold){
 	return total;
 }
 
-/* Compute a bordered-grid score and a borderless projection score. */
 static void scores(Analysis *a, double angle, double *hough, double *text){
 	accumulate(a, angle);
 	*text = 0.0;
@@ -136,7 +130,6 @@ static void scores(Analysis *a, double angle, double *hough, double *text){
 	*hough = fmin(horizontal, vertical);
 }
 
-/* Check that a peak is distinct from the mean and distant alternatives. */
 static int choose_peak(const double *values){
 	int best = 0;
 	double mean = 0.0;
@@ -166,14 +159,14 @@ static int choose_peak(const double *values){
 	return best;
 }
 
-/** Release all temporary accumulator storage. */
+
 static void analysis_clear(Analysis *a){
 	free(a->points);
 	free(a->horizontal);
 	free(a->vertical);
 }
 
-/* Validate the surface before calling existing pixel helpers. */
+
 static int valid_image(SDL_Surface *image){
 	if (!image || !image->format || !image->pixels || image->w < 8
 			|| image->h < 8 || image->format->BytesPerPixel != 4
@@ -187,7 +180,7 @@ static int valid_image(SDL_Surface *image){
 	return 0;
 }
 
-/* Estimate the dominant perpendicular axes without resolving upright text. */
+
 static int detect_angle(SDL_Surface *small, double *correction){
 	size_t capacity = (size_t)small->w * small->h;
 	Analysis a = {0};
@@ -270,7 +263,7 @@ static int detect_angle(SDL_Surface *small, double *correction){
 	return 0;
 }
 
-/* Estimate geometry on reduced pixels and rotate full-size grayscale once. */
+
 SDL_Surface *deskew_apply(SDL_Surface *input, double *correction){
 	if (!correction) {
 		SDL_SetError("Missing correction output");

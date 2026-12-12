@@ -498,6 +498,20 @@ int find_grid(SDL_Surface *surface, struct box *out, int* labels, int count)
         return 0;
     }
     const struct box *g = bl.items + best;
+    struct box lat2;
+    struct box_list mem = { NULL, 0 };
+    if (find_lattice(&bl, best_H, surface->w, surface->h, &lat2, &mem) == 0)
+    {
+        int cleaner = mem.len >= 25 && (int)mem.len < best_n;
+        box_list_free(&mem);
+        if (cleaner)
+        {
+            *out = lat2;
+            free(area);
+            box_list_free(&bl);
+            return 0;
+        }
+    }
     int x0 = surface->w;
     int y0 = surface->h;
     int x1 = -1;
@@ -1246,23 +1260,112 @@ int piece_count(const struct box *b, int H)
     int n = (int)((double)b->w / (0.75 * H) + 0.5);
     return n < 2 ? 2 : n;
 }
+int has_stem(SDL_Surface *word, const struct box *b, int H)
+{
+    for (int x = b->x; x < b->x + b->w; x++)
+    {
+        int ink = 0;
+        for (int y = b->y; y < b->y + b->h; y++)
+        {
+            if (get_gray(word, x, y) < 128)
+            {
+                ink++;
+            }
+        }
+        if (ink * 10 >= H * 8)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int piece_push(struct box_list *l, size_t *cap, struct box b)
+{
+    if (l->len == *cap)
+    {
+        size_t n = *cap == 0 ? 16 : *cap * 2;
+        struct box *p = realloc(l->items, n * sizeof(struct box));
+        if (p == NULL)
+        {
+            return -1;
+        }
+        l->items = p;
+        *cap = n;
+    }
+    l->items[l->len++] = b;
+    return 0;
+}
+
+int cut_box(SDL_Surface *word, const int *proj, struct box b, int H,
+            struct box_list *res, size_t *cap)
+{
+    int cut = -1;
+    if (b.w * 10 > H * 14)
+    {
+        int lo = b.x + H / 2;
+        int hi = b.x + b.w - H / 2;
+        int mid = b.x + b.w / 2;
+        int best = -1;
+        for (int x = lo; x <= hi; x++)
+        {
+            if (best < 0 || proj[x] < proj[best]
+                || (proj[x] == proj[best] && abs(x - mid) < abs(best - mid)))
+            {
+                best = x;
+            }
+        }
+        if (best >= 0 && proj[best] * 10 <= H * 3)
+        {
+            cut = best;
+        }
+        else if (b.w * 10 > H * 16)
+        {
+            int n = piece_count(&b, H);
+            int e = b.x + b.w / n;
+            int half = b.w / n / 5 < 1 ? 1 : b.w / n / 5;
+            cut = e;
+            for (int x = e - half; x <= e + half; x++)
+            {
+                if (x > b.x && x < b.x + b.w - 1 && proj[x] < proj[cut])
+                {
+                    cut = x;
+                }
+            }
+        }
+        else if (best >= 0 && has_stem(word, &b, H))
+        {
+            cut = best;
+        }
+    }
+    struct box left;
+    struct box right;
+    if (cut < 0 || ink_box_in_cols(word, b.x, cut, &left) != 0
+        || ink_box_in_cols(word, cut, b.x + b.w, &right) != 0)
+    {
+        return piece_push(res, cap, b);
+    }
+    if (cut_box(word, proj, left, H, res, cap) != 0)
+    {
+        return -1;
+    }
+    return cut_box(word, proj, right, H, res, cap);
+}
+
 int split_wide(SDL_Surface *word, struct box_list *bl, int H)
 {
-    size_t total = 0;
+    int wide = 0;
     for (size_t i = 0; i < bl->len; i++)
     {
-        total += (size_t)piece_count(bl->items + i, H);
+        wide |= bl->items[i].w * 10 > H * 14;
     }
-    if (total == bl->len)
+    if (!wide)
     {
         return 0;
     }
     int *proj = calloc((size_t)word->w, sizeof(int));
-    struct box *res = malloc(total * sizeof(struct box));
-    if (proj == NULL || res == NULL)
+    if (proj == NULL)
     {
-        free(proj);
-        free(res);
         return -1;
     }
     for (int y = 0; y < word->h; y++)
@@ -1275,69 +1378,55 @@ int split_wide(SDL_Surface *word, struct box_list *bl, int H)
             }
         }
     }
-    size_t k = 0;
+    struct box_list res = { NULL, 0 };
+    size_t cap = 0;
     for (size_t i = 0; i < bl->len; i++)
     {
-        struct box b = bl->items[i];
-        int n = piece_count(&b, H);
-        if (n == 1)
+        if (cut_box(word, proj, bl->items[i], H, &res, &cap) != 0)
         {
-            res[k++] = b;
-            continue;
-        }
-        int start = b.x;
-        int end = b.x + b.w;
-        for (int p = 1; p <= n; p++)
-        {
-            int stop = end;
-            if (p < n)
-            {
-                int e = b.x + (int)((long)b.w * p / n);
-                int half = b.w / n / 5;
-                if (half < 1)
-                {
-                    half = 1;
-                }
-                int lo = e - half <= start ? start + 1 : e - half;
-                int hi = e + half >= end ? end - 1 : e + half;
-                int best = e;
-                if (lo <= hi)
-                {
-                    best = lo;
-                    for (int x = lo; x <= hi; x++)
-                    {
-                        if (proj[x] < proj[best]
-                            || (proj[x] == proj[best]
-                                && abs(x - e) < abs(best - e)))
-                        {
-                            best = x;
-                        }
-                    }
-                }
-                stop = best + 1;
-            }
-            struct box piece;
-            if (stop > start && ink_box_in_cols(word, start, stop, &piece) == 0)
-            {
-                res[k++] = piece;
-            }
-            start = stop;
+            free(res.items);
+            free(proj);
+            return -1;
         }
     }
     free(bl->items);
-    bl->items = res;
-    bl->len = k;
+    *bl = res;
     free(proj);
     return 0;
 }
 
+int median_height(const struct box_list *bl)
+{
+    int h[256];
+    size_t n = bl->len < 256 ? bl->len : 256;
+    for (size_t i = 0; i < n; i++)
+    {
+        h[i] = bl->items[i].h;
+    }
+    for (size_t a = 1; a < n; a++)
+    {
+        int v = h[a];
+        size_t b = a;
+        while (b > 0 && h[b - 1] > v)
+        {
+            h[b] = h[b - 1];
+            b--;
+        }
+        h[b] = v;
+    }
+    return n == 0 ? 0 : h[n / 2];
+}
 int split_letters(SDL_Surface *word_surface, struct box_list *out)
 {
     if (split_bands(word_surface, 0, out) != 0)
     {
         return -1;
     }
-    int H = word_surface->h;
+    int H = median_height(out);
+    if (H <= 0)
+    {
+        H = word_surface->h;
+    }
     merge_fragments(out, H);
     if (split_wide(word_surface, out, H) != 0 || out->len == 0)
     {
@@ -2289,6 +2378,88 @@ int is_ring(SDL_Surface *bin, const struct box *l, int H)
     }
     return ink * 100 <= 50L * l->w * l->h;
 }
+int median_height_from(const struct box_list *l, size_t from)
+{
+    int h[256];
+    size_t n = 0;
+    for (size_t i = from; i < l->len && n < 256; i++)
+    {
+        h[n++] = l->items[i].h;
+    }
+    for (size_t a = 1; a < n; a++)
+    {
+        int v = h[a];
+        size_t b = a;
+        while (b > 0 && h[b - 1] > v)
+        {
+            h[b] = h[b - 1];
+            b--;
+        }
+        h[b] = v;
+    }
+    return n == 0 ? 0 : h[n / 2];
+}
+size_t ring_group(const struct box_list *l, const struct box *wb)
+{
+    size_t k = 0;
+    while (k < l->len
+           && (l->items[k].x + l->items[k].w / 2 - wb->x) * 10
+              < wb->h * 12)
+    {
+        k++;
+    }
+    if (k == 0 || k + 3 > l->len)
+    {
+        return 0;
+    }
+    int right = 0;
+    for (size_t i = 0; i < k; i++)
+    {
+        int r = l->items[i].x + l->items[i].w;
+        right = r > right ? r : right;
+    }
+    int gap = l->items[k].x - right;
+    int g[64];
+    size_t m = 0;
+    for (size_t j = k; j + 1 < l->len && m < 64; j++)
+    {
+        int d = l->items[j + 1].x - (l->items[j].x + l->items[j].w);
+        g[m++] = d < 0 ? 0 : d;
+    }
+    for (size_t a = 1; a < m; a++)
+    {
+        int v = g[a];
+        size_t b = a;
+        while (b > 0 && g[b - 1] > v)
+        {
+            g[b] = g[b - 1];
+            b--;
+        }
+        g[b] = v;
+    }
+    int med = g[m / 2];
+    if ((right - wb->x) * 10 <= wb->h * 13 && gap * 5 >= wb->h
+        && gap >= med + 2 && gap * 10 >= med * 14)
+    {
+        return k;
+    }
+    return 0;
+}
+size_t checkbox_len(SDL_Surface *bin, const struct layout *out, size_t i)
+{
+    const struct box_list *l = out->letters + i;
+    const struct box *wb = out->words.items + i;
+    if (l->len >= 2 && is_ring(bin, l->items, wb->h))
+    {
+        return 1;
+    }
+    return ring_group(l, wb);
+}
+int text_x(SDL_Surface *bin, const struct layout *out, size_t i)
+{
+    size_t k = checkbox_len(bin, out, i);
+    return out->letters[i].items[k].x;
+}
 int strip_checkboxes(SDL_Surface *bin, struct layout *out)
 {
     size_t n = out->words.len;
@@ -2300,12 +2471,7 @@ int strip_checkboxes(SDL_Surface *bin, struct layout *out)
     unsigned char *drop = ring + n + 1;
     for (size_t i = 0; i < n; i++)
     {
-        const struct box *wb = out->words.items + i;
-        if (out->letters[i].len >= 2
-            && is_ring(bin, out->letters[i].items, wb->h))
-        {
-            ring[i] = 1;
-        }
+        ring[i] = checkbox_len(bin, out, i) > 0;
     }
     for (size_t i = 0; i < n; i++)
     {
@@ -2315,16 +2481,17 @@ int strip_checkboxes(SDL_Surface *bin, struct layout *out)
         }
         size_t same = 0;
         size_t rings = 0;
+        int ti = text_x(bin, out, i);
         for (size_t j = 0; j < n; j++)
         {
-            int dx = abs(out->words.items[j].x - out->words.items[i].x);
+            int dx = abs(text_x(bin, out, j) - ti);
             if (dx * 2 <= out->words.items[i].h)
             {
                 same++;
                 rings += ring[j];
             }
         }
-        drop[i] = same >= 2 && rings * 10 >= same * 7;
+        drop[i] = same >= 2 && rings * 10 >= same * 5;
     }
     for (size_t i = 0; i < n; i++)
     {
@@ -2333,8 +2500,9 @@ int strip_checkboxes(SDL_Surface *bin, struct layout *out)
             continue;
         }
         struct box_list *l = out->letters + i;
-        memmove(l->items, l->items + 1, (l->len - 1) * sizeof(struct box));
-        l->len--;
+        size_t k = checkbox_len(bin, out, i);
+        memmove(l->items, l->items + k, (l->len - k) * sizeof(struct box));
+        l->len -= k;
         struct box *wb = out->words.items + i;
         int right = wb->x + wb->w;
         wb->x = l->items[0].x;
@@ -2343,9 +2511,95 @@ int strip_checkboxes(SDL_Surface *bin, struct layout *out)
     free(ring);
     return LAYOUT_OK;
 }
+void erase_illustrations(SDL_Surface *bin, const struct box *list)
+{
+    SDL_Surface *l = crop(bin, list);
+    if (l == NULL)
+    {
+        return;
+    }
+    int H = list_letter_height(l);
+    int count = 0;
+    int *labels = H > 0 ? label_components(l, &count) : NULL;
+    struct box_list bl = { NULL, 0 };
+    if (labels != NULL && count > 0
+        && get_boxes(labels, l->w, l->h, count, &bl) == 0)
+    {
+        Uint32 white = SDL_MapRGB(bin->format, 255, 255, 255);
+        for (int y = 0; y < l->h; y++)
+        {
+            for (int x = 0; x < l->w; x++)
+            {
+                int lab = labels[y * l->w + x];
+                if (lab > 0 && bl.items[lab - 1].h * 10 > H * 15)
+                {
+                    set_pixel(bin, list->x + x, list->y + y, white);
+                }
+            }
+        }
+        box_list_free(&bl);
+    }
+    free(labels);
+    SDL_FreeSurface(l);
+}
 
+void drop_short_words(struct layout *out)
+{
+    int hs[256];
+    size_t m = out->words.len < 256 ? out->words.len : 256;
+    for (size_t i = 0; i < m; i++)
+    {
+        hs[i] = out->words.items[i].h;
+    }
+    for (size_t a = 1; a < m; a++)
+    {
+        int v = hs[a];
+        size_t b = a;
+        while (b > 0 && hs[b - 1] > v)
+        {
+            hs[b] = hs[b - 1];
+            b--;
+        }
+        hs[b] = v;
+    }
+    int med = m == 0 ? 0 : hs[m / 2];
+    size_t k = 0;
+    for (size_t i = 0; i < out->words.len; i++)
+    {
+        int small = out->words.items[i].h * 10 < med * 8;
+        int narrow = out->words.items[i].w * 10 < med * 15;
+        if (out->letters[i].len < 2 || (small && out->letters[i].len <= 3)
+            || (narrow && out->letters[i].len <= 2))
+        {
+            free(out->letters[i].items);
+            continue;
+        }
+        out->words.items[k] = out->words.items[i];
+        out->letters[k] = out->letters[i];
+        k++;
+    }
+    out->words.len = k;
+}
+
+void debug_words(const struct layout *out)
+{
+    for (size_t i = 0; i < out->words.len; i++)
+    {
+        const struct box *wb = out->words.items + i;
+        const struct box_list *l = out->letters + i;
+        fprintf(stderr, "word %zu: x=%d h=%d ring_group=%zu |", i, wb->x,
+                wb->h, ring_group(l, wb));
+        for (size_t j = 0; j < l->len && j < 5; j++)
+        {
+            fprintf(stderr, " (dx=%d w=%d h=%d)", l->items[j].x - wb->x,
+                    l->items[j].w, l->items[j].h);
+        }
+        fprintf(stderr, "\n");
+    }
+}
 int build_words(SDL_Surface *bin, struct layout *out)
 {
+    erase_illustrations(bin, &out->list);
     SDL_Surface *l = crop(bin, &out->list);
     if (l == NULL)
     {
@@ -2381,7 +2635,14 @@ int build_words(SDL_Surface *bin, struct layout *out)
             shift_box(out->letters[i].items + j, wb->x, wb->y);
         }
     }
-    return strip_checkboxes(bin, out);
+    debug_words(out);
+    int st = strip_checkboxes(bin, out);
+    debug_words(out);
+    if (st == LAYOUT_OK)
+    {
+        drop_short_words(out);
+    }
+    return st;
 }
 
 int analyze_layout(SDL_Surface *bin, struct layout *out)
