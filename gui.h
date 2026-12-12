@@ -11,7 +11,8 @@ typedef enum{
     OCR_SAVE_MODEL,
     OCR_PREPROCESS,
     OCR_RECOGNIZE,
-    OCR_SOLVE
+    OCR_SOLVE,
+    OCR_AUTO_ROTATE
 } OcrAction;
 
 typedef void (*OcrRequest)(OcrGui *gui, OcrAction action,

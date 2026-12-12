@@ -113,6 +113,16 @@ static void worker(GTask *task, gpointer source, gpointer data,
 	char **words = NULL;
 	(void)source;
 	(void)cancel;
+	if (job->action == OCR_AUTO_ROTATE) {
+		double correction = 0.0;
+		job->preview = ocr_pipeline_rotate(job->input, &correction,
+				&error);
+		if (job->preview) {
+			job->message = g_strdup_printf(
+					"Grid axes aligned by %.2f degrees.", correction);
+		}
+		goto done;
+	}
 	gboolean ok = ocr_pipeline_build(job->input, &job->pipeline, &error);
 	job->preview = ocr_pipeline_preview(&job->pipeline);
 	if (!ok)
@@ -165,12 +175,16 @@ static void finished(GObject *source, GAsyncResult *result, gpointer data)
 	(void)source;
 	(void)data;
 	g_task_propagate_boolean(G_TASK(result), NULL);
-	if (job->preview)
+	if (job->preview && job->action == OCR_AUTO_ROTATE)
+		ocr_gui_set_image(job->gui, job->preview);
+	else if (job->preview)
 		ocr_gui_set_preview(job->gui, job->preview);
-	ocr_gui_set_progress(job->gui,
-			job->pipeline.cells.cols, job->pipeline.cells.rows,
-			(guint)job->pipeline.words.len, job->pipeline.grid_found,
-			job->pipeline.words_found, job->recognized);
+	if (job->action != OCR_AUTO_ROTATE || job->preview) {
+		ocr_gui_set_progress(job->gui,
+				job->pipeline.cells.cols, job->pipeline.cells.rows,
+				(guint)job->pipeline.words.len, job->pipeline.grid_found,
+				job->pipeline.words_found, job->recognized);
+	}
 	ocr_gui_set_status(job->gui, job->message);
 	ocr_gui_set_busy(job->gui, FALSE);
 	g_application_release(G_APPLICATION(job->backend->app));
@@ -180,7 +194,7 @@ void ocr_backend_request(OcrGui *gui, OcrAction action,
 		GdkPixbuf *image, gpointer data)
 {
 	if (action != OCR_PREPROCESS && action != OCR_RECOGNIZE &&
-			action != OCR_SOLVE) {
+			action != OCR_SOLVE && action != OCR_AUTO_ROTATE) {
 		ocr_gui_set_status(gui, "This action is not connected yet.");
 		return;
 	}

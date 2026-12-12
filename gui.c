@@ -34,6 +34,28 @@ static const char css[] =
 "#processing { border-left: 2px solid #9acbd0; padding: 28px; }"
 "#footer { border-top: 2px solid #9acbd0; border-bottom: 0; }";
 
+
+static void load_background_css(OcrGui *gui){
+	// Load Background from assets folder
+	GtkCssProvider *provider = gtk_css_provider_new();
+	GError *error = NULL;
+
+	gtk_css_provider_load_from_path(
+			provider, "assets/background.css", &error);
+
+	if (error){
+		g_warning("Cannot load background CSS: %s", error->message);
+		g_clear_error(&error);
+	}
+	else{
+		gtk_style_context_add_provider_for_screen(
+				gtk_widget_get_screen(gui->window),
+				GTK_STYLE_PROVIDER(provider),
+				GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+	}
+
+	g_object_unref(provider);
+}
 static GtkWidget *label(const char *text){
 	// Create a text label
 	GtkWidget *widget = gtk_label_new(text);
@@ -72,6 +94,7 @@ void ocr_gui_set_busy(OcrGui *gui, gboolean busy){
 	gui->busy = busy;
 	gtk_widget_set_sensitive(gui->menu, !busy);
 	gtk_widget_set_sensitive(gui->save, !busy);
+	gtk_widget_set_sensitive(gui->rotation_row, !busy);
 }
 
 void ocr_gui_set_image(OcrGui *gui, GdkPixbuf *image){
@@ -130,7 +153,9 @@ static gboolean draw(GtkWidget *widget, cairo_t *cr, gpointer data){
 
 		pango_layout_set_alignment(layout, PANGO_ALIGN_CENTER);
 		pango_layout_get_pixel_size(layout, &tw, &th);
-		cairo_set_source_rgb(cr, 0.53, 0.77, 0.84);
+		cairo_set_source_rgb(cr, 224.0 / 255.0,
+				224.0 / 255.0,
+				224.0 / 255.0);
 		cairo_move_to(cr, (width - tw) / 2, (height - th) / 2);
 		pango_cairo_show_layout(cr, layout);
 		g_object_unref(layout);
@@ -224,6 +249,8 @@ static void save_image(GtkWidget *widget, gpointer data){
 static void request_action(GtkWidget *widget, gpointer data){
 	// Call specific action
 	OcrGui *gui = data;
+	if (gui->busy)
+		return;
 	OcrAction action = GPOINTER_TO_INT(
 			g_object_get_data(G_OBJECT(widget), "action"));
 	if (action >= OCR_PREPROCESS && !gui->source){
@@ -356,6 +383,24 @@ static void rotation_requested(GtkWidget *widget, gpointer data){
 	ocr_gui_set_status(gui, message);
 	g_free(message);
 }
+static void auto_rotation_requested(GtkWidget *widget, gpointer data){
+	// Dispatch automatic rotation to the backend worker
+	OcrGui *gui = data;
+	(void)widget;
+
+	if (gui->busy)
+		return;
+	if (!gui->source){
+		ocr_gui_set_status(gui, "Load an image first");
+		return;
+	}
+	if (!gui->request){
+		ocr_gui_set_status(gui, "Backend not connected");
+		return;
+	}
+
+	gui->request(gui, OCR_AUTO_ROTATE, gui->source, gui->user_data);
+}
 
 static GtkWidget *button(GtkWidget *box, const char *text,
 		GCallback callback, OcrGui *gui){
@@ -432,16 +477,26 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	gui->user_data = user_data;
 	gui->window = gtk_application_window_new(app);
 
+	gtk_widget_set_name(gui->window, "ocr-window");
 	gtk_window_set_title(GTK_WINDOW(gui->window), "OCR Word Search Solver");
 	gtk_window_set_default_size(GTK_WINDOW(gui->window), 800, 700);
 	
 	gtk_css_provider_load_from_data(provider, css, -1, NULL);
 	gtk_style_context_add_provider_for_screen(
-			gtk_widget_get_screen(gui->window), GTK_STYLE_PROVIDER(provider),
+			gtk_widget_get_screen(gui->window),
+			GTK_STYLE_PROVIDER(provider),
 			GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
 	g_object_unref(provider);
+	load_background_css(gui);
+
 	root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+	gtk_widget_set_name(root, "ocr-root");
 	gtk_container_add(GTK_CONTAINER(gui->window), root);
+
+	GtkWidget *banner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+
+	gtk_widget_set_name(banner, "artwork-banner");
+	gtk_box_pack_start(GTK_BOX(root), banner, FALSE, FALSE, 0);
 	
 	/*title = label("OCR Word Search Solver");
 	gtk_widget_set_name(title, "title");
@@ -494,13 +549,18 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 
 	title = label("OCR Word Search Solver");
 
+	gtk_widget_set_name(title, "application-title");
+	gtk_widget_set_halign(title, GTK_ALIGN_START);
+	gtk_widget_set_valign(title, GTK_ALIGN_CENTER);
+
 	gtk_widget_set_name(header, "title");
 	gtk_box_pack_start(GTK_BOX(header), logo, FALSE, FALSE, 0);
 	gtk_box_pack_start(GTK_BOX(header), title, TRUE, TRUE, 0);
-	gtk_box_pack_start(GTK_BOX(root), header, FALSE, FALSE, 0);
+	gtk_box_pack_start(GTK_BOX(banner), header, FALSE, FALSE, 0);
 
 	gui->menu = gtk_menu_bar_new();
-	gtk_box_pack_start(GTK_BOX(root), gui->menu, FALSE, FALSE, 0);
+	gtk_widget_set_name(gui->menu, "artwork-menu");
+	gtk_box_pack_start(GTK_BOX(banner), gui->menu, FALSE, FALSE, 0);
 	menu = submenu(gui->menu, "File");
 	
 	menu_item(menu, "Load image", G_CALLBACK(load_image), gui, 0);
@@ -517,8 +577,12 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	menu_item(menu, "Run solver", G_CALLBACK(request_action), gui, OCR_SOLVE);
 	
 	body = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+	gtk_widget_set_name(body, "ocr-body");
+
 	gtk_box_pack_start(GTK_BOX(root), body, TRUE, TRUE, 0);
 	gui->canvas = gtk_drawing_area_new();
+
+	gtk_widget_set_name(gui->canvas, "ocr-canvas");
 
 	gtk_widget_set_size_request(gui->canvas, 280, 260);
 	gtk_paned_pack1(GTK_PANED(body), gui->canvas, TRUE, FALSE);
@@ -547,6 +611,8 @@ OcrGui *ocr_gui_new(GtkApplication *app, OcrRequest request,
 	gtk_box_pack_start(GTK_BOX(gui->rotation_row), gui->rotation_angle,
 			FALSE, FALSE, 0);
 	button(gui->rotation_row, "Rotate", G_CALLBACK(rotation_requested), gui);
+	button(gui->rotation_row, "Auto rotate",
+			G_CALLBACK(auto_rotation_requested), gui);
 	footer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
 	gtk_widget_set_name(footer, "footer");
 	gtk_box_pack_start(GTK_BOX(root), footer, FALSE, FALSE, 0);

@@ -27,4 +27,6 @@ gboolean ocr_pipeline_save_letters(const OcrPipeline *pipeline,
 void ocr_pipeline_clear(OcrPipeline *pipeline);
 GdkPixbuf *ocr_pipeline_draw_solution(OcrPipeline *pipeline,
 		const struct found_word *found, size_t count);
+GdkPixbuf *ocr_pipeline_rotate(GdkPixbuf *image, double *correction,
+		GError **error);
 #endif

@@ -172,9 +172,8 @@ GdkPixbuf *ocr_pipeline_draw_solution(OcrPipeline *pipeline,
 	return image;
 }
 
-GdkPixbuf *ocr_pipeline_preview(const OcrPipeline *pipeline)
+GdkPixbuf *surface_preview(SDL_Surface *surface)
 {
-	SDL_Surface *surface = pipeline->binary;
 	if (!surface)
 		return NULL;
 	GdkPixbuf *image = gdk_pixbuf_new(GDK_COLORSPACE_RGB, FALSE, 8,
@@ -194,6 +193,10 @@ GdkPixbuf *ocr_pipeline_preview(const OcrPipeline *pipeline)
 	}
 	return image;
 }
+GdkPixbuf *ocr_pipeline_preview(const OcrPipeline *pipeline)
+{
+	return surface_preview(pipeline->binary);
+}
 
 void ocr_pipeline_clear(OcrPipeline *pipeline)
 {
@@ -202,7 +205,25 @@ void ocr_pipeline_clear(OcrPipeline *pipeline)
 	layout_free(&pipeline->layout);
 	*pipeline = (OcrPipeline){0};
 }
-
+GdkPixbuf *ocr_pipeline_rotate(GdkPixbuf *image, double *correction,
+		GError **error)
+{
+	SDL_Surface *source = to_surface(image, error);
+	if (!source)
+		return NULL;
+	grayscale(source);
+	SDL_Surface *straight = deskew_apply(source, correction);
+	SDL_FreeSurface(source);
+	if (!straight) {
+		fail(error, SDL_GetError());
+		return NULL;
+	}
+	GdkPixbuf *preview = surface_preview(straight);
+	SDL_FreeSurface(straight);
+	if (!preview)
+		fail(error, "Cannot allocate rotated preview.");
+	return preview;
+}
 #define LETTER_IMAGE_SIZE 28
 
 gboolean ocr_pipeline_save_letters(const OcrPipeline *pipeline,
