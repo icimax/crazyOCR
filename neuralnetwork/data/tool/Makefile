@@ -7,6 +7,7 @@ SEED   ?= 1
 ROTATE ?= 2
 BLUR   ?= 1
 NOISE  ?= 8
+FONTS  ?= fonts
 GRIDS   = grids
 LETTERS = letters
 DATASET = dataset
@@ -27,7 +28,8 @@ $(BATCH): $(SRC)
 
 grids:
 	$(PYTHON) dataset_tool.py gen --out $(GRIDS) --count $(COUNT) \
-		--seed $(SEED) --rotate $(ROTATE) --blur $(BLUR) --noise $(NOISE)
+		--seed $(SEED) --rotate $(ROTATE) --blur $(BLUR) --noise $(NOISE) \
+		$(if $(FONTS),--fonts $(FONTS))
 
 letters: $(BATCH) grids
 	$(BATCH) $(LETTERS) $(GRIDS)/grid_*.png

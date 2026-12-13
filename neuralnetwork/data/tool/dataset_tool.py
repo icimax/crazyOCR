@@ -56,7 +56,7 @@ def font_dirs():
 
 
 def discover_fonts(extra_dir=None):
-    dirs = font_dirs() + ([extra_dir] if extra_dir else [])
+    dirs = [extra_dir] if extra_dir else font_dirs()
     paths = []
     for d in dirs:
         for ext in ("ttf", "otf", "ttc"):

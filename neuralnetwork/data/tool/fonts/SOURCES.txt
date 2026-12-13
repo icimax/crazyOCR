@@ -1,0 +1,6 @@
+Open-licensed fonts for generating training data.
+Google Fonts families (github.com/google/fonts): SIL Open Font License,
+except Ubuntu (Ubuntu Font Licence). See the license file in each folder.
+DejaVu: Bitstream Vera / DejaVu license (LICENSE.txt in dejavu/).
+Liberation: SIL Open Font License (LICENSE.txt in liberation/).
+Poppins and Lora: SIL Open Font License.
