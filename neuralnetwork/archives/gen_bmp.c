@@ -39,20 +39,15 @@ static const unsigned char FONT_5X7[26][7] = {
 };
 
 static void write_u16_le(FILE *f, unsigned short v) {
-    unsigned char b[2] = {
-        (unsigned char)(v & 0xFFu),
-        (unsigned char)((v >> 8) & 0xFFu)
-    };
+    unsigned char b[2] = {(unsigned char)(v & 0xFFu),
+                          (unsigned char)((v >> 8) & 0xFFu)};
     fwrite(b, 1, 2, f);
 }
 
 static void write_u32_le(FILE *f, unsigned int v) {
     unsigned char b[4] = {
-        (unsigned char)(v & 0xFFu),
-        (unsigned char)((v >> 8) & 0xFFu),
-        (unsigned char)((v >> 16) & 0xFFu),
-        (unsigned char)((v >> 24) & 0xFFu)
-    };
+        (unsigned char)(v & 0xFFu), (unsigned char)((v >> 8) & 0xFFu),
+        (unsigned char)((v >> 16) & 0xFFu), (unsigned char)((v >> 24) & 0xFFu)};
     fwrite(b, 1, 4, f);
 }
 
@@ -88,9 +83,11 @@ static void render_letter_28x28(int class_idx, unsigned char out[IMG_PIXELS]) {
     }
 }
 
-static int save_bmp_28x28(const char *path, const unsigned char pixels[IMG_PIXELS]) {
+static int save_bmp_28x28(const char *path,
+                          const unsigned char pixels[IMG_PIXELS]) {
     FILE *f = fopen(path, "wb");
-    if (!f) return 0;
+    if (!f)
+        return 0;
 
     const unsigned int palette_bytes = 256u * 4u;
     const unsigned int header_bytes = 14u + 40u;
@@ -119,7 +116,8 @@ static int save_bmp_28x28(const char *path, const unsigned char pixels[IMG_PIXEL
 
     /* Palette niveaux de gris (256 x RGBA) */
     for (int i = 0; i < 256; i++) {
-        unsigned char rgba[4] = { (unsigned char)i, (unsigned char)i, (unsigned char)i, 0 };
+        unsigned char rgba[4] = {(unsigned char)i, (unsigned char)i,
+                                 (unsigned char)i, 0};
         fwrite(rgba, 1, 4, f);
     }
 
