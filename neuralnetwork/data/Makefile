@@ -1,7 +1,7 @@
 PYTHON ?= python3
 CC      = gcc
 CFLAGS  = -Wall -Wextra -O2
-ROOT   ?= ../../..
+ROOT   ?= ../..
 COUNT  ?= 30
 SEED   ?= 1
 ROTATE ?= 2
