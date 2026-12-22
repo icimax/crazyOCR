@@ -4,17 +4,16 @@
 #include "gui.h"
 #include "pipeline.h"
 
-typedef gboolean (*OcrRecognize)(const OcrPipeline *pipeline,
-		char ***rows, char ***words,
-		gpointer data, GError **error);
+typedef gboolean (*OcrRecognize)(const OcrPipeline *pipeline, char ***rows,
+                                 char ***words, gpointer data, GError **error);
 
 typedef struct {
-	GtkApplication *app;
-	OcrRecognize recognize;
-	gpointer recognize_data;
+    GtkApplication *app;
+    OcrRecognize recognize;
+    gpointer recognize_data;
 } OcrBackend;
 
-void ocr_backend_request(OcrGui *gui, OcrAction action,
-		GdkPixbuf *image, gpointer data);
+void ocr_backend_request(OcrGui *gui, OcrAction action, GdkPixbuf *image,
+                         gpointer data);
 
 #endif

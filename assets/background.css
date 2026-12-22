@@ -1,0 +1,67 @@
+#artwork-banner {
+    background-color: #032334;
+    background-image: url("menu-background.png");
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+}
+
+#artwork-banner #title,
+#artwork-banner #artwork-menu {
+    background-color: transparent;
+    background-image: none;
+}
+
+/* Transparent backgrounds for the submenus*/
+#artwork-menu > menuitem {
+    background-color: transparent;
+    background-image: none;
+}
+
+#artwork-menu {
+    min-height: 48px;
+    padding: 6px 12px;
+}
+
+#artwork-banner #title label {
+    background-color: transparent;
+    background-image: none;
+    padding: 0;
+}
+
+#artwork-banner #title #application-title {
+    color: #ffffff;
+    background-color: rgba(3, 35, 52, 0.55);
+    padding: 2px 5px;
+    border-radius: 4px;
+}
+
+#artwork-menu > menuitem > label {
+    color: #ffffff;
+    background-color: rgba(3, 35, 52, 0.55);
+    padding: 4px 8px;
+}
+
+#artwork-menu > menuitem:hover {
+    background-color: rgba(3, 35, 52, 0.85);
+}
+
+/* Text color */
+* {
+    color: #e0e0e0;
+}
+
+#artwork-banner #title #application-title,
+#artwork-menu > menuitem > label {
+    color: #e0e0e0;
+}
+
+window#ocr-window {
+    background-color: #210948;
+    background-image: none;
+}
+
+/* Remove the line between the title and menu rows. */
+#artwork-banner #title {
+    border-bottom: none;
+}

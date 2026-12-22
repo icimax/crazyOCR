@@ -35,6 +35,7 @@
 *.i*86
 *.x86_64
 *.hex
+ocr-gui
 
 # Debug files
 *.dSYM/
@@ -58,6 +59,19 @@ dkms.conf
 *.DS_Store
 
 # dataset
-./neuralnetwork/data/dataset_bruite/
-./neuralnetwork/data/dataset_clean/
-./neuralnetwork/data/dataset_variation/
+neuralnetwork/data/dataset/
+neuralnetwork/data/grids/
+neuralnetwork/data/letters/
+neuralnetwork/data/dataset_2/
+neuralnetwork/data/dataset_bruite/
+neuralnetwork/data/dataset_clean/
+neuralnetwork/data/dataset_variations/
+neuralnetwork/data/tmp_letters/
+
+neuralnetwork/data/gen_bmp
+neuralnetwork/inference
+neuralnetwork/training
+neuralnetwork//data/batch_letters
+
+# extract
+output/
