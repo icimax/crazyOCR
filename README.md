@@ -1,6 +1,6 @@
 # Crazy OCR
 
-2nd-year project at EPITA: a word-search grid OCR and solver written in C, featuring a GTK3/SDL2 graphical interface , a standalone C neural network module, and a Python/C synthetic dataset pipeline.
+2nd-year group project at EPITA: a word-search grid OCR and solver written in C, featuring a GTK3/SDL2 graphical interface , a standalone C neural network module, and a Python/C synthetic dataset pipeline.
 
 ## Project Structure
 
