@@ -20,7 +20,7 @@ OBJS = main.o gui.o preprocess.o decoupage.o deskew.o display.o \
 
 .PHONY: all clean
 
-all: $(TARGET)
+all: $(TARGET) solver
 
 $(TARGET): $(OBJS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) \
@@ -29,6 +29,8 @@ $(TARGET): $(OBJS)
 main.o: main.c gui.h pipeline.h backend.h decoupage.h recognize.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_CFLAGS) $(SDL_CFLAGS) -c $< -o $@
 
+solver:
+	$(CC) -Wall -Wextra solver_proof/solver.c -o solver
 gui.o: gui.c gui.h preprocess.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(GTK_CFLAGS) $(SDL_CFLAGS) -c $< -o $@
 

@@ -59,12 +59,13 @@ Grayscale can be tested by loading any image with color and calling the preproce
 
 ## Solver program
 
-A solver.c file that is linked to gui exists at the root, but cannot be used yet due to a lack of character recognition. To test the solver program, users must enter the solver\_proof directory. There, solver\_proof can be compiled and executed using the following commands : 
+A solver.c file that is linked to gui exists at the root, but cannot be used yet due to a lack of character recognition. The solver program can be compiled and executed using the following commands : 
 
 ```bash
-gcc -Wall -Wextra solver.c -o solver
+make
 ./solver <file> <word>
 ```
+you can test it with the file solver\_proof/grid.txt
 
 ## Proof of concept of neural network : XNOR
 
