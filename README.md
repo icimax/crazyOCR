@@ -1,73 +1,83 @@
-# Installation guide
+# Crazy OCR
 
-## GUI Checks
+2nd-year project at EPITA: a word-search grid OCR and solver written in C, featuring a GTK3/SDL2 graphical interface , a standalone C neural network module, and a Python/C synthetic dataset pipeline.
 
-### FIRST Verifications
+## Project Structure
 
-Check if Make and gcc are installed.
-Type the following commands in your terminal: 
+* **Root application & pipeline:** `main.c`, `gui.c`, `backend.c`, `pipeline.c`, `preprocess.c`, `decoupage.c`, `deskew.c`, `display.c`, `solver.c`, `recognize.c`, `give.c`, `Makefile`
+* **Assets & sample grids:** `assets/` (`background.css`, `menu-background.png`), `level_1_image_1.png`, `level_2_image_1.png`, `level_2_image_2.png`, `level_3_image_2.png`, `test.bmp`
+* **Solver proof:** `solver_proof/` (`grid.txt`, `solver.c`, `solver.h`)
+* **Neural network (`neuralnetwork/`):**
+  * Core C files: `neural.h`, `tools.c`, `training.c`, `inference.c`, `main_inference.c`, `weight.txt`, `Makefile`
+  * Proof of concept: `poc/` (`POC.md`, `neural.h`, `tools.c`, `training.c`, `inference.c`)
+  * Data generation: `data/` (`dataset_tool.py`, `batch_letters.c`, `fonts/`, `Makefile`)
 
-```bash
-gcc --version
-make --version
-```
+## Dependencies
 
-### Install GTK-3.0
+* **C toolchain:** `gcc`, `make`, `pkg-config`, math library (`-lm`)
+* **GUI & image pipeline:** `gtk+-3.0`, `sdl2`, `SDL2_image`
+* **Dataset generator (optional):** `python3` with `Pillow` and `numpy`
 
-You must install GTK and its dependencies to run.
-Type the following command in your terminal.
+## Build & Run
 
-```bash
-sudo apt install libgtk-3-dev
-```
-
-Then, check the installation with :
-
-```bash
-pkg-config --modversion gtk+-3.0
-```
-
-If you are experiencing issues while installing, refer to the GTK website : https://docs.gtk.org/gtk3/
-
-# Process of the application
-
-First, you will want to compile and execute the project through the makefile.
-Type the following commands in your terminal 
+### 1. Main GUI Application (`ocr-gui`)
 
 ```bash
 make
-./ocr_gui
+./ocr-gui
 ```
 
-Users will be met with the user interface.
-Users may insert an image on clicking on the "load" button in the file dropdown menu.
-A loaded image gives access to all the following actions:
-Preprocessing, File actions, rotation.
-Preprocessing is found in the "Solve" dropdown menu. At this time, OCR and the solver program are not implemented due to a lack of character reocgnition.
-At this time, preprocessing grayscales the image and finds a grid in which there are letters. Each letter is saved in png format in an "output" directory.
-Images can be manually rotated.
-If users wish to save the image, click on the "Save" button at the bottom of the window or in the file dropdown menu.
-To revert all changes, select "reset" in the the file dropdown menu.
-
-Users can close the window by pressing the escape key or by clicking the red cross.
-
-# Testing
-
-## Preprocessing
-
-Grayscale can be tested by loading any image with color and calling the preprocessing action on it. The image will be turned to black and white. If it contains any word search grids, the letters will be saved in an "output" directory.
-
-## Solver program
-
-A solver.c file that is linked to gui exists at the root, but cannot be used yet due to a lack of character recognition. The solver program can be compiled and executed using the following commands : 
+Clean build artifacts:
 
 ```bash
-make
-./solver <file> <word>
+make clean
 ```
-you can test it with the file solver\_proof/grid.txt
 
-## Proof of concept of neural network : XNOR
+### 2. Neural Network Training & Standalone Inference
 
-To test the proof of concept of the neural network, users must enter the neuralnetwork/poc/ directory.
-There exists a file : POC.md with explanations on the full compilation and execution.
+```bash
+cd neuralnetwork
+make
+make run-training
+make run-inference IMG=/path/to/letter_28x28.bmp
+```
+
+Notes based on the current code:
+* `train_network()` (called from `main()` under `-DTRAIN_STANDALONE`) loads `data/dataset_2` (`<dir>/<a-z>_0001.bmp`, capped at `108011` samples) for `20` epochs and writes `weight.txt`.
+* `neuralnetwork/Makefile` still defines an old `IMG` default; pass an existing $28 \times 28$ BMP via `IMG=...`.
+* At runtime, `inference_path()` checks `neuralnetwork/weight.txt` first, then falls back to `weight.txt`.
+
+### 3. Synthetic Dataset Pipeline
+
+```bash
+cd neuralnetwork/data
+make
+```
+
+This runs three stages:
+1. **`dataset_tool.py gen`** — Generates random word-search grid PNGs and matching ground-truth `.txt` files in `grids/` using usable fonts discovered in `FONTS` (or system font directories). Supports uppercase/lowercase alternation (`--lower`, default every 2nd grid), optional grid lines, word lists (`--no-list`), rotation (`--rotate`), Gaussian blur (`--blur`), and Gaussian noise (`--noise`).
+2. **`batch_letters`** — Runs the real C preprocessing/segmentation pipeline on every `grids/grid_*.png` and saves $28 \times 28$ letter crops (`grid_r*_c*.bmp` and `word_*_l*.bmp`) into `letters/<grid_name>/`.
+3. **`dataset_tool.py label`** — Pairs `grids/grid_*.txt` with `letters/<grid_name>/` (by name or creation time), validates cell counts against `rows x cols`, and writes a flat labeled dataset (`<a-z>_0001.bmp`, etc.) into `dataset/`.
+
+Configurable variables in `neuralnetwork/data/Makefile`:
+
+* `COUNT` (default `30`), `SEED` (default `1`)
+* `ROTATE` (default `2`), `BLUR` (default `1`), `NOISE` (default `8`)
+* `FONTS` (default `fonts`)
+
+## Neural Network & Key Functions
+
+The production MLP ($784 \to 384 \to 26$, compiled with `-O3` on `tools.c` and `training.c` in the root `Makefile`, and `-O3 -march=native` in `neuralnetwork/Makefile`) uses ReLU, max-subtracted Softmax, SGD with exponential decay (`0.001f -> 0.0001f`), He initialization, and label smoothing ($\epsilon = 0.05$):
+
+* `network_forward()`: Computes the forward pass with a safeguard against overflow.
+* `compute_decayed_lr()`: Smoothly lowers the learning rate during training.
+* `load_image_as_inputs()`: Normalizes $28 \times 28$ crops and flips polarity when needed.
+* `init_weights()` / `rand_he_uniform()`: Sets He-scaled initial weights to prevent dying neurons.
+* `apply_label_smoothing()`: Softens target labels to reduce look-alike letter mix-ups.
+* `create_shifted_inputs()`: Helper in `training.c` (currently commented out) for 1-pixel shifted copies to handle off-center crops.
+* `save_weights()` / `load_weights()`: Saves and loads `weight.txt` to skip retraining.
+* `predict_character()` / `inference_path()`: Returns the top predicted letter (`A`–`Z`) during grid solving.
+
+## NixOS Notes
+
+When building or running under NixOS, enter a shell with the required packages (`pkg-config`, `gtk3`, `SDL2`, `SDL2_image`, and a Python environment with `pillow` and `numpy`), rebuild cleanly (`rm -f *.o && make`), and if GTK3 reports a missing `org.gtk.Settings.FileChooser` schema, compile the `gtk+3` GSettings schemas into a writable directory (such as `/tmp`) and prepend it to `XDG_DATA_DIRS`.
